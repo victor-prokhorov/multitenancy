@@ -1,0 +1,16 @@
+services:
+  postgres:
+    container_name: purchase
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: purchase
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./purchase:/var/lib/postgresql/data
+
+networks:
+  default:
+    name: purchase
