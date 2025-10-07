@@ -1,6 +1,22 @@
+use crate::models::Item;
+use crate::models::Purchase;
+
+use super::models;
 use sqlx::PgPool;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+
+use models::User;
+
+#[derive(Debug, thiserror::Error)]
+pub enum MigrationError {
+    #[error("Database error during migration: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("Inconsistent schema: migration '{0}' has been modified")]
+    InconsistentSchema(String),
+    #[error("Inconsistent data: {0}")]
+    InconsistentData(String),
+}
 
 fn hash_migration(content: &str) -> String {
     let mut hasher = DefaultHasher::new();
@@ -8,11 +24,7 @@ fn hash_migration(content: &str) -> String {
     format!("{:x}", hasher.finish())
 }
 
-async fn run_migration(
-    pool: &PgPool,
-    name: &str,
-    sql: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn run_migration(pool: &PgPool, name: &str, sql: &str) -> Result<(), MigrationError> {
     let hash = hash_migration(sql);
     let existing_hash: Option<String> =
         sqlx::query_scalar("SELECT hash FROM migrations WHERE name = $1")
@@ -31,20 +43,20 @@ async fn run_migration(
                 .bind(&hash)
                 .execute(pool)
                 .await?;
-            tracing::info!("Migration `{name}` completed");
+            tracing::info!("Migration '{name}' completed");
         }
         Some(stored_hash) if stored_hash != hash => {
-            tracing::error!("Inconsistent state, migration `{name}` has been modified!");
-            panic!("Inconsistent state, migration `{name}` has been modified!");
+            tracing::error!("Inconsistent state, migration '{name}' has been modified");
+            return Err(MigrationError::InconsistentSchema(name.to_string()));
         }
         Some(_) => {
-            tracing::debug!("Migration `{name}` already completed");
+            tracing::debug!("Migration '{name}' matching stored hash has already been completed");
         }
     }
     Ok(())
 }
 
-pub async fn run_all(pool: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run_all(pool: &PgPool) -> Result<(), MigrationError> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS migrations (
             name VARCHAR(256) PRIMARY KEY,
@@ -66,5 +78,76 @@ pub async fn run_all(pool: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
         include_str!("../migrations/seed_data.sql"),
     )
     .await?;
+    run_migration(
+        pool,
+        "create_tenants",
+        include_str!("../migrations/create_tenants.sql"),
+    )
+    .await?;
+    run_migration(
+        pool,
+        "migrate_acme_to_tenant",
+        include_str!("../migrations/migrate_acme_to_tenant.sql"),
+    )
+    .await?;
+    {
+        if let Ok(users) =
+            sqlx::query_as::<_, User>("SELECT * FROM public.users ORDER BY created_at")
+                .fetch_all(pool)
+                .await
+        {
+            let acme_users = sqlx::query_as::<_, User>(
+                "SELECT * FROM acme_corporation.users ORDER BY created_at",
+            )
+            .fetch_all(pool)
+            .await?;
+            if users != acme_users {
+                tracing::error!("Inconsistent state, failed to migrate acme to tenant");
+                return Err(MigrationError::InconsistentData(
+                    "Failed to migrate acme to tenant: user data mismatch".to_string(),
+                ));
+            }
+        }
+        if let Ok(items) =
+            sqlx::query_as::<_, Item>("SELECT * FROM public.items ORDER BY created_at")
+                .fetch_all(pool)
+                .await
+        {
+            let acme_items = sqlx::query_as::<_, Item>(
+                "SELECT * FROM acme_corporation.items ORDER BY created_at",
+            )
+            .fetch_all(pool)
+            .await?;
+            if items != acme_items {
+                tracing::error!("Inconsistent state, failed to migrate acme to tenant");
+                return Err(MigrationError::InconsistentData(
+                    "Failed to migrate acme to tenant: item data mismatch".to_string(),
+                ));
+            }
+        }
+        if let Ok(purchases) =
+            sqlx::query_as::<_, Purchase>("SELECT * FROM public.purchases ORDER BY created_at")
+                .fetch_all(pool)
+                .await
+        {
+            let acme_purchases = sqlx::query_as::<_, Purchase>(
+                "SELECT * FROM acme_corporation.purchases ORDER BY created_at",
+            )
+            .fetch_all(pool)
+            .await?;
+            if purchases != acme_purchases {
+                tracing::error!("Inconsistent state, failed to migrate acme to tenant");
+                return Err(MigrationError::InconsistentData(
+                    "Failed to migrate acme to tenant: purchase data mismatch".to_string(),
+                ));
+            }
+        }
+        run_migration(
+            pool,
+            "remove_acme_data_from_public",
+            include_str!("../migrations/remove_acme_data_from_public.sql"),
+        )
+        .await?;
+    }
     Ok(())
 }

@@ -1,0 +1,5 @@
+DROP TABLE users CASCADE;
+
+DROP TABLE items CASCADE;
+
+DROP TABLE purchases CASCADE;
