@@ -12,8 +12,6 @@ use axum::{
 };
 use sqlx::postgres::PgPoolOptions;
 use std::{env, error::Error};
-use tower_http::trace::TraceLayer;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Debug, thiserror::Error)]
 enum InitializationError {
@@ -21,10 +19,8 @@ enum InitializationError {
     Database(#[from] sqlx::Error),
     #[error("Migration error: {0}")]
     Migration(#[from] migrations::MigrationError),
-    #[error("Server binding error: {0}")]
-    ServerBind(std::io::Error),
     #[error("Server error: {0}")]
-    Server(std::io::Error),
+    Server(Box<dyn Error>),
 }
 
 #[tokio::main]
@@ -42,14 +38,16 @@ async fn main() {
 
 async fn run() -> Result<(), InitializationError> {
     dotenvy::dotenv().ok();
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "purchase_api=debug,tower_http=debug".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
-    let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+    let subscriber = tracing_subscriber::fmt()
+        .compact()
+        .with_file(true)
+        .with_line_number(true)
+        .with_target(true)
+        .with_max_level(tracing::Level::DEBUG)
+        .finish();
+    tracing::subscriber::set_global_default(subscriber)
+        .map_err(|err| InitializationError::Server(Box::new(err)))?;
+    let database_url = env::var("DATABASE_URL").expect("DATABAS_URL must be set");
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&database_url)
@@ -61,19 +59,18 @@ async fn run() -> Result<(), InitializationError> {
             "/items",
             get(handlers::get_items).post(handlers::create_item),
         )
-        .route("/items/:id", get(handlers::get_item))
+        .route("/items/{id}", get(handlers::get_item))
         .route(
             "/users",
             get(handlers::get_users).post(handlers::create_user),
         )
-        .route("/users/:id", get(handlers::get_user))
+        .route("/users/{id}", get(handlers::get_user))
         .route("/purchases", post(handlers::create_purchase))
-        .route("/purchases/:user_id", get(handlers::get_purchases))
+        .route("/purchases/{user_id}", get(handlers::get_purchases))
         .route_layer(middleware::from_fn_with_state(
             pool.clone(),
             tenant_middleware::tenant_middleware,
         ))
-        .layer(TraceLayer::new_for_http())
         .with_state(pool);
     let host = env::var("SERVER_HOST").unwrap_or_else(|err| {
         tracing::debug!("using default SERVER_HOST: {err}");
@@ -87,9 +84,9 @@ async fn run() -> Result<(), InitializationError> {
     tracing::info!("Starting server on {}", addr);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
-        .map_err(InitializationError::ServerBind)?;
+        .map_err(|err| InitializationError::Server(Box::new(err)))?;
     axum::serve(listener, app)
         .await
-        .map_err(InitializationError::Server)?;
+        .map_err(|err| InitializationError::Server(Box::new(err)))?;
     Ok(())
 }

@@ -8,16 +8,27 @@ use axum::{
 };
 use serde_json::json;
 use sqlx::PgPool;
+use uuid::Uuid;
 
+#[derive(Clone)]
+pub struct RequestContext {
+    pub tenant_id: String,
+    pub request_id: Uuid,
+}
+
+#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn tenant_middleware(
     State(pool): State<PgPool>,
     mut request: Request,
     next: Next,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
-    let tenant_header = request
+    let request_id = Uuid::new_v4();
+    tracing::Span::current().record("request_id", request_id.to_string());
+    let tenant_id = request
         .headers()
         .get("Tenant-ID")
         .ok_or_else(|| {
+            tracing::error!("Missing tenant ID header");
             (
                 StatusCode::BAD_REQUEST,
                 Json(json!({"error": "Invalid tenant header"})),
@@ -32,24 +43,19 @@ pub async fn tenant_middleware(
             )
         })?
         .to_string();
-    tenant::get_tenant_schema(&pool, &tenant_header)
+    tracing::Span::current().record("tenant_id", &tenant_id);
+    tenant::get_tenant_schema(&pool, &tenant_id)
         .await
         .map_err(|err| {
-            tracing::error!("{err}");
+            tracing::error!("Failed to get tenant schema: {err}");
             (
                 StatusCode::BAD_REQUEST,
                 Json(json!({"error": "Invalid tenant header"})),
             )
         })?;
-    tenant::set_tenant_schema(&pool, &tenant_header)
-        .await
-        .map_err(|err| {
-            tracing::error!("{err}");
-            (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"error": "Invalid tenant header"})),
-            )
-        })?;
-    request.extensions_mut().insert(tenant_header);
+    request.extensions_mut().insert(RequestContext {
+        tenant_id,
+        request_id,
+    });
     Ok(next.run(request).await)
 }

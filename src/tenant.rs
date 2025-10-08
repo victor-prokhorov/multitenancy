@@ -8,9 +8,12 @@ pub enum TenantError {
     NotFound,
 }
 
-pub async fn set_tenant_schema(pool: &PgPool, schema_name: &str) -> Result<(), TenantError> {
+pub async fn set_tenant_schema(
+    conn: &mut sqlx::pool::PoolConnection<sqlx::Postgres>,
+    schema_name: &str,
+) -> Result<(), TenantError> {
     sqlx::query(&format!("SET search_path TO '{schema_name}'"))
-        .execute(pool)
+        .execute(&mut **conn)
         .await?;
     Ok(())
 }

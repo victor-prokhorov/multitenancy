@@ -90,64 +90,69 @@ pub async fn run_all(pool: &PgPool) -> Result<(), MigrationError> {
         include_str!("../migrations/migrate_acme_to_tenant.sql"),
     )
     .await?;
+    remove_acme_data_from_public(pool).await?;
+    run_migration(
+        pool,
+        "create_ajax_tenant",
+        include_str!("../migrations/create_ajax_tenant.sql"),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn remove_acme_data_from_public(pool: &PgPool) -> Result<(), MigrationError> {
+    if let Ok(users) = sqlx::query_as::<_, User>("SELECT * FROM public.users ORDER BY created_at")
+        .fetch_all(pool)
+        .await
     {
-        if let Ok(users) =
-            sqlx::query_as::<_, User>("SELECT * FROM public.users ORDER BY created_at")
+        let acme_users =
+            sqlx::query_as::<_, User>("SELECT * FROM acme_corporation.users ORDER BY created_at")
                 .fetch_all(pool)
-                .await
-        {
-            let acme_users = sqlx::query_as::<_, User>(
-                "SELECT * FROM acme_corporation.users ORDER BY created_at",
-            )
-            .fetch_all(pool)
-            .await?;
-            if users != acme_users {
-                tracing::error!("Inconsistent state, failed to migrate acme to tenant");
-                return Err(MigrationError::InconsistentData(
-                    "Failed to migrate acme to tenant: user data mismatch".to_string(),
-                ));
-            }
+                .await?;
+        if users != acme_users {
+            tracing::error!("Inconsistent state, failed to migrate acme to tenant");
+            return Err(MigrationError::InconsistentData(
+                "Failed to migrate acme to tenant: user data mismatch".to_string(),
+            ));
         }
-        if let Ok(items) =
-            sqlx::query_as::<_, Item>("SELECT * FROM public.items ORDER BY created_at")
-                .fetch_all(pool)
-                .await
-        {
-            let acme_items = sqlx::query_as::<_, Item>(
-                "SELECT * FROM acme_corporation.items ORDER BY created_at",
-            )
-            .fetch_all(pool)
-            .await?;
-            if items != acme_items {
-                tracing::error!("Inconsistent state, failed to migrate acme to tenant");
-                return Err(MigrationError::InconsistentData(
-                    "Failed to migrate acme to tenant: item data mismatch".to_string(),
-                ));
-            }
-        }
-        if let Ok(purchases) =
-            sqlx::query_as::<_, Purchase>("SELECT * FROM public.purchases ORDER BY created_at")
-                .fetch_all(pool)
-                .await
-        {
-            let acme_purchases = sqlx::query_as::<_, Purchase>(
-                "SELECT * FROM acme_corporation.purchases ORDER BY created_at",
-            )
-            .fetch_all(pool)
-            .await?;
-            if purchases != acme_purchases {
-                tracing::error!("Inconsistent state, failed to migrate acme to tenant");
-                return Err(MigrationError::InconsistentData(
-                    "Failed to migrate acme to tenant: purchase data mismatch".to_string(),
-                ));
-            }
-        }
-        run_migration(
-            pool,
-            "remove_acme_data_from_public",
-            include_str!("../migrations/remove_acme_data_from_public.sql"),
-        )
-        .await?;
     }
+    if let Ok(items) = sqlx::query_as::<_, Item>("SELECT * FROM public.items ORDER BY created_at")
+        .fetch_all(pool)
+        .await
+    {
+        let acme_items =
+            sqlx::query_as::<_, Item>("SELECT * FROM acme_corporation.items ORDER BY created_at")
+                .fetch_all(pool)
+                .await?;
+        if items != acme_items {
+            tracing::error!("Inconsistent state, failed to migrate acme to tenant");
+            return Err(MigrationError::InconsistentData(
+                "Failed to migrate acme to tenant: item data mismatch".to_string(),
+            ));
+        }
+    }
+    if let Ok(purchases) =
+        sqlx::query_as::<_, Purchase>("SELECT * FROM public.purchases ORDER BY created_at")
+            .fetch_all(pool)
+            .await
+    {
+        let acme_purchases = sqlx::query_as::<_, Purchase>(
+            "SELECT * FROM acme_corporation.purchases ORDER BY created_at",
+        )
+        .fetch_all(pool)
+        .await?;
+        if purchases != acme_purchases {
+            tracing::error!("Inconsistent state, failed to migrate acme to tenant");
+            return Err(MigrationError::InconsistentData(
+                "Failed to migrate acme to tenant: purchase data mismatch".to_string(),
+            ));
+        }
+    }
+    run_migration(
+        pool,
+        "remove_acme_data_from_public",
+        include_str!("../migrations/remove_acme_data_from_public.sql"),
+    )
+    .await?;
     Ok(())
 }

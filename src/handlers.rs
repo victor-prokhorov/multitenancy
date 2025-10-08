@@ -3,84 +3,167 @@ use super::models::{
     CreateItemRequest, CreatePurchaseRequest, CreateUserRequest, ErrorResponse, Item, Purchase,
     User,
 };
+use super::tenant;
+use super::tenant_middleware;
 use axum::{
-    extract::{Path, State},
-    http::StatusCode,
+    extract::{FromRef, FromRequestParts, Path},
+    http::{request::Parts, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
-use sqlx::PgPool;
+use sqlx::{pool::PoolConnection, PgPool, Postgres};
 use uuid::Uuid;
 
-pub async fn get_items(State(pool): State<PgPool>) -> Result<Json<Vec<Item>>, AppError> {
-    let items = db::get_items(&pool).await?;
-    Ok(Json(items))
+pub struct RequestContext {
+    pub conn: PoolConnection<Postgres>,
+    pub tenant_id: String,
+    pub request_id: Uuid,
 }
 
-pub async fn get_item(
-    State(pool): State<PgPool>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Item>, AppError> {
-    let item = db::get_item_by_id(&pool, id).await?;
-    Ok(Json(item))
+impl<S> FromRequestParts<S> for RequestContext
+where
+    PgPool: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = (StatusCode, Json<ErrorResponse>);
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let ctx = parts
+            .extensions
+            .get::<tenant_middleware::RequestContext>()
+            .cloned()
+            .ok_or_else(|| {
+                tracing::error!("RequestContext not found in extensions");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ErrorResponse::new("Database connection error")),
+                )
+            })?;
+        let mut conn = PgPool::from_ref(state).acquire().await.map_err(|err| {
+            tracing::error!("Failed to acquire connection: {err}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorResponse::new("Database connection error")),
+            )
+        })?;
+        tenant::set_tenant_schema(&mut conn, &ctx.tenant_id)
+            .await
+            .map_err(|err| {
+                tracing::error!("Failed to set tenant schema: {err}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ErrorResponse::new("Database connection error")),
+                )
+            })?;
+        tracing::info!(
+            "Configured connection for tenant_id = {}, request_id = {}",
+            ctx.tenant_id,
+            ctx.request_id
+        );
+        Ok(RequestContext {
+            conn,
+            tenant_id: ctx.tenant_id,
+            request_id: ctx.request_id,
+        })
+    }
 }
 
-pub async fn get_users(State(pool): State<PgPool>) -> Result<Json<Vec<User>>, AppError> {
-    let users = db::get_users(&pool).await?;
-    Ok(Json(users))
+#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
+pub async fn get_items(req: RequestContext) -> Result<Json<Vec<Item>>, AppError> {
+    tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
+    tracing::Span::current().record("request_id", req.request_id.to_string());
+    Ok(Json(db::get_items(req.conn).await?))
 }
 
-pub async fn get_user(
-    State(pool): State<PgPool>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<User>, AppError> {
-    let user = db::get_user_by_id(&pool, id).await?;
-    Ok(Json(user))
+#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
+pub async fn get_item(req: RequestContext, Path(id): Path<Uuid>) -> Result<Json<Item>, AppError> {
+    tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
+    tracing::Span::current().record("request_id", req.request_id.to_string());
+    Ok(Json(db::get_item_by_id(req.conn, id).await?))
 }
 
+#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
+pub async fn get_users(req: RequestContext) -> Result<Json<Vec<User>>, AppError> {
+    tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
+    tracing::Span::current().record("request_id", req.request_id.to_string());
+    Ok(Json(db::get_users(req.conn).await?))
+}
+
+#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
+pub async fn get_user(req: RequestContext, Path(id): Path<Uuid>) -> Result<Json<User>, AppError> {
+    tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
+    tracing::Span::current().record("request_id", req.request_id.to_string());
+    Ok(Json(db::get_user_by_id(req.conn, id).await?))
+}
+
+#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn get_purchases(
-    State(pool): State<PgPool>,
+    req: RequestContext,
     Path(user_id): Path<Uuid>,
 ) -> Result<Json<Vec<Purchase>>, AppError> {
-    let purchases = db::get_user_purchases(&pool, user_id).await?;
-    Ok(Json(purchases))
+    tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
+    tracing::Span::current().record("request_id", req.request_id.to_string());
+    Ok(Json(db::get_user_purchases(req.conn, user_id).await?))
 }
 
+#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn create_purchase(
-    State(pool): State<PgPool>,
+    req: RequestContext,
     Json(request): Json<CreatePurchaseRequest>,
 ) -> Result<Json<Purchase>, AppError> {
-    let purchase = db::create_purchase(&pool, request).await?;
-    Ok(Json(purchase))
+    tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
+    tracing::Span::current().record("request_id", req.request_id.to_string());
+    Ok(Json(db::create_purchase(req.conn, request).await?))
 }
 
+#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn create_user(
-    State(pool): State<PgPool>,
+    req: RequestContext,
     Json(request): Json<CreateUserRequest>,
 ) -> Result<Json<User>, AppError> {
-    let user = db::create_user(&pool, request).await?;
-    Ok(Json(user))
+    tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
+    tracing::Span::current().record("request_id", req.request_id.to_string());
+    Ok(Json(db::create_user(req.conn, request).await?))
 }
 
+#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn create_item(
-    State(pool): State<PgPool>,
+    req: RequestContext,
     Json(request): Json<CreateItemRequest>,
 ) -> Result<Json<Item>, AppError> {
-    let item = db::create_item(&pool, request).await?;
-    Ok(Json(item))
+    tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
+    tracing::Span::current().record("request_id", req.request_id.to_string());
+    Ok(Json(db::create_item(req.conn, request).await?))
 }
 
 pub struct AppError(DbError);
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let (status, message) = match self.0 {
-            DbError::UserNotFound => (StatusCode::NOT_FOUND, "User not found"),
-            DbError::ItemNotFound => (StatusCode::NOT_FOUND, "Item not found"),
-            DbError::InsufficientBalance => (StatusCode::BAD_REQUEST, "Insufficient balance"),
-            DbError::InsufficientStock => (StatusCode::BAD_REQUEST, "Insufficient stock"),
-            DbError::InvalidQuantity => (StatusCode::BAD_REQUEST, "Invalid quantity"),
-            DbError::Sqlx(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Database error"),
+        let (status, message) = match &self.0 {
+            DbError::UserNotFound => {
+                tracing::error!("User not found");
+                (StatusCode::NOT_FOUND, "User not found")
+            }
+            DbError::ItemNotFound => {
+                tracing::error!("Item not found");
+                (StatusCode::NOT_FOUND, "Item not found")
+            }
+            DbError::InsufficientBalance => {
+                tracing::error!("Insufficient balance");
+                (StatusCode::BAD_REQUEST, "Insufficient balance")
+            }
+            DbError::InsufficientStock => {
+                tracing::error!("Insufficient stock");
+                (StatusCode::BAD_REQUEST, "Insufficient stock")
+            }
+            DbError::InvalidQuantity => {
+                tracing::error!("Invalid quantity");
+                (StatusCode::BAD_REQUEST, "Invalid quantity")
+            }
+            DbError::Sqlx(e) => {
+                tracing::error!("Database error: {}", e);
+                (StatusCode::INTERNAL_SERVER_ERROR, "Database error")
+            }
         };
         (status, Json(ErrorResponse::new(message))).into_response()
     }
