@@ -19,6 +19,7 @@ export ITEM_ID=<paste-id-here>
 
 curl -X POST http://localhost:3000/purchases \
   -H "Tenant-ID: acme_corporation" \
+  -H "Idempotency-Key: fea40830-aef7-4d58-8e26-f2d686f7bdd8" \
   -H "Content-Type: application/json" \
   -d "{\"user_id\": \"$USER_ID\", \"item_id\": \"$ITEM_ID\", \"quantity\": 2}"
 

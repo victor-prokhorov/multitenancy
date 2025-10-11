@@ -18,6 +18,18 @@ pub struct RequestContext {
     pub conn: PoolConnection<Postgres>,
     pub tenant_id: String,
     pub request_id: Uuid,
+    pub idempotency_key: Uuid,
+}
+
+impl std::fmt::Debug for RequestContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RequestContext")
+            .field("tenant_id", &self.tenant_id)
+            .field("request_id", &self.request_id)
+            .field("idempotency_key", &self.idempotency_key)
+            .field("conn", &"<PoolConnection>")
+            .finish()
+    }
 }
 
 impl<S> FromRequestParts<S> for RequestContext
@@ -63,6 +75,7 @@ where
             conn,
             tenant_id: ctx.tenant_id,
             request_id: ctx.request_id,
+            idempotency_key: ctx.idempotency_key,
         })
     }
 }
@@ -128,21 +141,17 @@ pub async fn get_purchases(
     Ok(Json(db::get_user_purchases(req.conn, user_id).await?))
 }
 
-#[tracing::instrument(skip_all, fields(tenant_id, request_id))]
+#[tracing::instrument(skip_all, fields(tenant_id, request_id, idempotency_key))]
 pub async fn create_purchase(
     mut req: RequestContext,
     ValidatedJson(request): ValidatedJson<CreatePurchaseRequest>,
 ) -> Result<Json<Purchase>, AppError> {
     tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
     tracing::Span::current().record("request_id", req.request_id.to_string());
-    tracing::info!(
-        "Creating purchase: user_id={}, item_id={}, quantity={}",
-        request.user_id,
-        request.item_id,
-        request.quantity
-    );
+    tracing::Span::current().record("idempotency_key", req.idempotency_key.to_string());
     let mut tx = req.conn.begin().await.map_err(DbError::Sqlx)?;
     let result = db::create_purchase(&mut tx, request).await?;
+    tracing::info!("{result:?}");
     tx.commit().await.map_err(DbError::Sqlx)?;
     Ok(Json(result))
 }
