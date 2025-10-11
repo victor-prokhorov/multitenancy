@@ -1,7 +1,7 @@
 use super::models::{
     CreateItemRequest, CreatePurchaseRequest, CreateUserRequest, Item, Purchase, User,
 };
-use sqlx::{pool::PoolConnection, Acquire, Postgres, Transaction};
+use sqlx::{pool::PoolConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -97,15 +97,14 @@ pub async fn get_user_purchases(
 }
 
 pub async fn create_purchase(
-    mut conn: PoolConnection<Postgres>,
+    tx: &mut Transaction<'_, Postgres>,
     request: CreatePurchaseRequest,
 ) -> Result<Purchase, DbError> {
     if request.quantity <= 0 {
         return Err(DbError::InvalidQuantity);
     }
-    let mut tx = conn.begin().await?;
-    let user = get_user_by_id_tx(&mut tx, request.user_id).await?;
-    let item = get_item_by_id_tx(&mut tx, request.item_id).await?;
+    let user = get_user_by_id_tx(tx, request.user_id).await?;
+    let item = get_item_by_id_tx(tx, request.item_id).await?;
     let total_price = item.price * rust_decimal::Decimal::from(request.quantity);
     if user.balance < total_price {
         return Err(DbError::InsufficientBalance);
@@ -116,12 +115,12 @@ pub async fn create_purchase(
     sqlx::query("UPDATE users SET balance = balance - $1 WHERE id = $2")
         .bind(total_price)
         .bind(request.user_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     sqlx::query("UPDATE items SET stock = stock - $1 WHERE id = $2")
         .bind(request.quantity)
         .bind(request.item_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     let purchase = sqlx::query_as::<_, Purchase>(
         "INSERT INTO purchases (user_id, item_id, quantity, total_price) VALUES ($1, $2, $3, $4) RETURNING *",
@@ -130,9 +129,8 @@ pub async fn create_purchase(
     .bind(request.item_id)
     .bind(request.quantity)
     .bind(total_price)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    tx.commit().await?;
     Ok(purchase)
 }
 

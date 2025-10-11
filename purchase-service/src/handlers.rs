@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use sqlx::{pool::PoolConnection, PgPool, Postgres};
+use sqlx::{pool::PoolConnection, Acquire, PgPool, Postgres};
 use uuid::Uuid;
 
 pub struct RequestContext {
@@ -130,7 +130,7 @@ pub async fn get_purchases(
 
 #[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn create_purchase(
-    req: RequestContext,
+    mut req: RequestContext,
     ValidatedJson(request): ValidatedJson<CreatePurchaseRequest>,
 ) -> Result<Json<Purchase>, AppError> {
     tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
@@ -141,7 +141,10 @@ pub async fn create_purchase(
         request.item_id,
         request.quantity
     );
-    Ok(Json(db::create_purchase(req.conn, request).await?))
+    let mut tx = req.conn.begin().await.map_err(DbError::Sqlx)?;
+    let result = db::create_purchase(&mut tx, request).await?;
+    tx.commit().await.map_err(DbError::Sqlx)?;
+    Ok(Json(result))
 }
 
 #[tracing::instrument(skip_all, fields(tenant_id, request_id))]
