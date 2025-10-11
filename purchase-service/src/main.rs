@@ -1,5 +1,6 @@
 mod db;
 mod handlers;
+mod idempotency;
 mod migrations;
 mod models;
 mod tenant;

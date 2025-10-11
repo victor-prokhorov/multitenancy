@@ -272,12 +272,13 @@ impl PurchaseClient {
         Ok(purchases)
     }
 
-    async fn create_purchase(&self, request: CreatePurchaseRequest) -> Result<Purchase> {
+    async fn create_purchase(&self, request: CreatePurchaseRequest, idempotency_key: Uuid) -> Result<Purchase> {
         let url = format!("{}/purchases", self.server_url);
         let response = self
             .client
             .post(&url)
             .header("Tenant-ID", &self.tenant_id)
+            .header("Idempotency-Key", idempotency_key.to_string())
             .json(&request)
             .send()
             .await
@@ -300,15 +301,16 @@ impl PurchaseClient {
         &self,
         request: CreatePurchaseRequest,
         max_retries: u32,
+        idempotency_key: Uuid,
     ) -> Result<Purchase> {
         let mut attempts = 0;
         let mut last_error = None;
-
+        println!("Using idempotency key: {}", idempotency_key);
         loop {
             attempts += 1;
             println!("Attempt {} of {}...", attempts, max_retries);
 
-            match self.create_purchase(request.clone()).await {
+            match self.create_purchase(request.clone(), idempotency_key).await {
                 Ok(purchase) => {
                     println!("✓ Purchase successful on attempt {}", attempts);
                     return Ok(purchase);
@@ -320,8 +322,6 @@ impl PurchaseClient {
                     if attempts >= max_retries {
                         break;
                     }
-
-                    // Simulate network delay before retry
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
             }
@@ -393,6 +393,7 @@ async fn main() -> Result<()> {
                 item_id,
                 quantity,
             };
+            let idempotency_key = Uuid::new_v4();
 
             if retry {
                 println!("Making purchase request...");
@@ -402,11 +403,11 @@ async fn main() -> Result<()> {
                 println!("  Retry:    {}", retry);
                 println!();
 
-                let purchase = client.create_purchase_with_retry(request, max_retries).await?;
+                let purchase = client.create_purchase_with_retry(request, max_retries, idempotency_key).await?;
                 println!("\nFinal purchase:");
                 println!("{}", serde_json::to_string_pretty(&purchase)?);
             } else {
-                let purchase = client.create_purchase(request).await?;
+                let purchase = client.create_purchase(request, idempotency_key).await?;
                 println!("{}", serde_json::to_string_pretty(&purchase)?);
             }
         }

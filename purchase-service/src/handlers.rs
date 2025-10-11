@@ -1,4 +1,5 @@
 use super::db::{self, DbError};
+use super::idempotency;
 use super::models::{
     CreateItemRequest, CreatePurchaseRequest, CreateUserRequest, ErrorResponse, Item, Purchase,
     User,
@@ -18,7 +19,7 @@ pub struct RequestContext {
     pub conn: PoolConnection<Postgres>,
     pub tenant_id: String,
     pub request_id: Uuid,
-    pub idempotency_key: Uuid,
+    pub idempotency_key: Option<Uuid>,
 }
 
 impl std::fmt::Debug for RequestContext {
@@ -141,6 +142,7 @@ pub async fn get_purchases(
     Ok(Json(db::get_user_purchases(req.conn, user_id).await?))
 }
 
+#[allow(clippy::too_many_lines)]
 #[tracing::instrument(skip_all, fields(tenant_id, request_id, idempotency_key))]
 pub async fn create_purchase(
     mut req: RequestContext,
@@ -148,12 +150,116 @@ pub async fn create_purchase(
 ) -> Result<Json<Purchase>, AppError> {
     tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
     tracing::Span::current().record("request_id", req.request_id.to_string());
-    tracing::Span::current().record("idempotency_key", req.idempotency_key.to_string());
+    let idempotency_key = req.idempotency_key.ok_or_else(|| {
+        tracing::error!("Idempotency-Key header required for create_purchase");
+        AppError(DbError::Sqlx(sqlx::Error::Protocol(
+            "Idempotency-Key required".into(),
+        )))
+    })?;
+    tracing::Span::current().record("idempotency_key", idempotency_key.to_string());
+    if let Some(cached) = idempotency::check_idempotency_key(&mut req.conn, idempotency_key)
+        .await
+        .map_err(DbError::Sqlx)?
+    {
+        tracing::info!(
+            "Returning cached response for idempotency key: {}",
+            idempotency_key
+        );
+        return match u16::try_from(cached.status_code)
+            .ok()
+            .and_then(|code| StatusCode::from_u16(code).ok())
+        {
+            Some(StatusCode::OK) => {
+                let purchase: Purchase =
+                    serde_json::from_value(cached.response_body).map_err(|e| {
+                        tracing::error!("Failed to deserialize cached response: {}", e);
+                        DbError::Sqlx(sqlx::Error::Protocol("Invalid cached response".into()))
+                    })?;
+                Ok(Json(purchase))
+            }
+            Some(StatusCode::BAD_REQUEST) => {
+                let error_type: String = serde_json::from_value(
+                    cached
+                        .response_body
+                        .get("error_type")
+                        .cloned()
+                        .unwrap_or_default(),
+                )
+                .unwrap_or_default();
+                match error_type.as_str() {
+                    "InsufficientBalance" => Err(AppError(DbError::InsufficientBalance)),
+                    "InsufficientStock" => Err(AppError(DbError::InsufficientStock)),
+                    "InvalidQuantity" => Err(AppError(DbError::InvalidQuantity)),
+                    _ => Err(AppError(DbError::Sqlx(sqlx::Error::Protocol(
+                        "Unknown cached error".into(),
+                    )))),
+                }
+            }
+            Some(StatusCode::NOT_FOUND) => {
+                let error_type: String = serde_json::from_value(
+                    cached
+                        .response_body
+                        .get("error_type")
+                        .cloned()
+                        .unwrap_or_default(),
+                )
+                .unwrap_or_default();
+                match error_type.as_str() {
+                    "UserNotFound" => Err(AppError(DbError::UserNotFound)),
+                    "ItemNotFound" => Err(AppError(DbError::ItemNotFound)),
+                    _ => Err(AppError(DbError::Sqlx(sqlx::Error::Protocol(
+                        "Unknown cached error".into(),
+                    )))),
+                }
+            }
+            None | Some(_) => Err(AppError(DbError::Sqlx(sqlx::Error::Protocol(
+                "Invalid cached status".into(),
+            )))),
+        };
+    }
     let mut tx = req.conn.begin().await.map_err(DbError::Sqlx)?;
-    let result = db::create_purchase(&mut tx, request).await?;
-    tracing::info!("{result:?}");
-    tx.commit().await.map_err(DbError::Sqlx)?;
-    Ok(Json(result))
+    match db::create_purchase(&mut tx, request).await {
+        Ok(result) => {
+            tracing::info!("Purchase created: {:?}", result);
+            let response_json = serde_json::to_value(&result).map_err(|e| {
+                tracing::error!("Failed to serialize response: {}", e);
+                DbError::Sqlx(sqlx::Error::Protocol("Failed to serialize response".into()))
+            })?;
+            idempotency::store_idempotency_record(
+                &mut tx,
+                idempotency_key,
+                response_json,
+                StatusCode::OK,
+            )
+            .await
+            .map_err(DbError::Sqlx)?;
+            tx.commit().await.map_err(DbError::Sqlx)?;
+            Ok(Json(result))
+        }
+        Err(
+            business_error @ (DbError::InsufficientBalance
+            | DbError::InsufficientStock
+            | DbError::InvalidQuantity
+            | DbError::UserNotFound
+            | DbError::ItemNotFound),
+        ) => {
+            let (status, error_type) = match &business_error {
+                DbError::InsufficientBalance => (StatusCode::BAD_REQUEST, "InsufficientBalance"),
+                DbError::InsufficientStock => (StatusCode::BAD_REQUEST, "InsufficientStock"),
+                DbError::InvalidQuantity => (StatusCode::BAD_REQUEST, "InvalidQuantity"),
+                DbError::UserNotFound => (StatusCode::NOT_FOUND, "UserNotFound"),
+                DbError::ItemNotFound => (StatusCode::NOT_FOUND, "ItemNotFound"),
+                DbError::Sqlx(_) => unreachable!(),
+            };
+            let error_json = serde_json::json!({"error_type": error_type});
+            idempotency::store_idempotency_record(&mut tx, idempotency_key, error_json, status)
+                .await
+                .map_err(DbError::Sqlx)?;
+            tx.commit().await.map_err(DbError::Sqlx)?;
+            Err(AppError(business_error))
+        }
+        Err(other_error) => Err(AppError(other_error)),
+    }
 }
 
 #[tracing::instrument(skip_all, fields(tenant_id, request_id))]

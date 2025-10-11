@@ -14,7 +14,7 @@ use uuid::Uuid;
 pub struct RequestContext {
     pub tenant_id: String,
     pub request_id: Uuid,
-    pub idempotency_key: Uuid,
+    pub idempotency_key: Option<Uuid>,
 }
 
 #[tracing::instrument(skip_all, fields(tenant_id, request_id))]
@@ -57,29 +57,13 @@ pub async fn tenant_middleware(
     let idempotency_key = request
         .headers()
         .get("Idempotency-Key")
-        .ok_or_else(|| {
-            tracing::error!("Missing idempotency key header");
-            (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"error": "Invalid idempotency key header"})),
-            )
-        })?
-        .to_str()
-        .map_err(|err| {
-            tracing::error!("Failed to convert header to string: {err}");
-            (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"error": "Invalid idempotency key header"})),
-            )
-        })?
-        .parse()
-        .map_err(|err| {
-            tracing::error!("Failed to parse idempotency key as UUID: {err}");
-            (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"error": "Invalid idempotency key header"})),
-            )
-        })?;
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.parse::<Uuid>().ok());
+
+    if let Some(key) = idempotency_key {
+        tracing::debug!("Idempotency-Key present: {}", key);
+    }
+
     request.extensions_mut().insert(RequestContext {
         tenant_id,
         request_id,
