@@ -11,8 +11,10 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use axum_server::tls_rustls::RustlsConfig;
+use rustls::server::WebPkiClientVerifier;
 use sqlx::postgres::PgPoolOptions;
-use std::{env, error::Error};
+use std::{env, error::Error, fs::File, io::BufReader, sync::Arc};
 
 #[derive(Debug, thiserror::Error)]
 enum InitializationError {
@@ -22,6 +24,10 @@ enum InitializationError {
     Migration(#[from] migrations::MigrationError),
     #[error("Server error: {0}")]
     Server(Box<dyn Error>),
+    #[error("TLS configuration error: {0}")]
+    Tls(String),
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 #[tokio::main]
@@ -38,6 +44,9 @@ async fn main() {
 }
 
 async fn run() -> Result<(), InitializationError> {
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .map_err(|_| InitializationError::Tls("Failed to install crypto provider".to_string()))?;
     dotenvy::dotenv().ok();
     let subscriber = tracing_subscriber::fmt()
         .compact()
@@ -82,11 +91,51 @@ async fn run() -> Result<(), InitializationError> {
         "3000".to_string()
     });
     let addr = format!("{host}:{port}");
-    tracing::info!("Starting server on {}", addr);
-    let listener = tokio::net::TcpListener::bind(&addr)
-        .await
-        .map_err(|err| InitializationError::Server(Box::new(err)))?;
-    axum::serve(listener, app)
+    let cert_path =
+        env::var("TLS_CERT_PATH").unwrap_or_else(|_| "../certs/server-cert.pem".to_string());
+    let key_path =
+        env::var("TLS_KEY_PATH").unwrap_or_else(|_| "../certs/server-key.pem".to_string());
+    let ca_cert_path =
+        env::var("TLS_CA_CERT_PATH").unwrap_or_else(|_| "../certs/ca-cert.pem".to_string());
+    tracing::info!("Loading TLS certificates");
+    tracing::debug!(
+        "Cert: {}, Key: {}, CA: {}",
+        cert_path,
+        key_path,
+        ca_cert_path
+    );
+    let cert_file = File::open(&cert_path)?;
+    let key_file = File::open(&key_path)?;
+    let ca_cert_file = File::open(&ca_cert_path)?;
+    let mut cert_reader = BufReader::new(cert_file);
+    let mut key_reader = BufReader::new(key_file);
+    let mut ca_cert_reader = BufReader::new(ca_cert_file);
+    let certs = rustls_pemfile::certs(&mut cert_reader)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| InitializationError::Tls(format!("Failed to load server cert: {e}")))?;
+    let key = rustls_pemfile::private_key(&mut key_reader)
+        .map_err(|e| InitializationError::Tls(format!("Failed to load private key: {e}")))?
+        .ok_or_else(|| InitializationError::Tls("No private key found".to_string()))?;
+    let ca_certs = rustls_pemfile::certs(&mut ca_cert_reader)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| InitializationError::Tls(format!("Failed to load CA cert: {e}")))?;
+    let mut root_cert_store = rustls::RootCertStore::empty();
+    for cert in ca_certs {
+        root_cert_store
+            .add(cert)
+            .map_err(|e| InitializationError::Tls(format!("Failed to add CA cert: {e}")))?;
+    }
+    let client_verifier = WebPkiClientVerifier::builder(Arc::new(root_cert_store))
+        .build()
+        .map_err(|e| InitializationError::Tls(format!("Failed to build client verifier: {e}")))?;
+    let rustls_config = rustls::ServerConfig::builder()
+        .with_client_cert_verifier(client_verifier)
+        .with_single_cert(certs, key)
+        .map_err(|e| InitializationError::Tls(format!("Failed to build TLS config: {e}")))?;
+    let tls_config = RustlsConfig::from_config(Arc::new(rustls_config));
+    tracing::info!("Starting mTLS server on https://{}", addr);
+    axum_server::bind_rustls(addr.parse().unwrap(), tls_config)
+        .serve(app.into_make_service())
         .await
         .map_err(|err| InitializationError::Server(Box::new(err)))?;
     Ok(())
