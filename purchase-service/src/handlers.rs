@@ -6,7 +6,7 @@ use super::models::{
 use super::tenant;
 use super::tenant_middleware;
 use axum::{
-    extract::{FromRef, FromRequestParts, Path},
+    extract::{FromRef, FromRequest, FromRequestParts, Path, Request},
     http::{request::Parts, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -67,6 +67,29 @@ where
     }
 }
 
+pub struct ValidatedJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for ValidatedJson<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = (StatusCode, Json<ErrorResponse>);
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(value)) => Ok(ValidatedJson(value)),
+            Err(rejection) => {
+                tracing::error!("Request validation failed: {}", rejection);
+                Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(ErrorResponse::new("Invalid request body")),
+                ))
+            }
+        }
+    }
+}
+
 #[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn get_items(req: RequestContext) -> Result<Json<Vec<Item>>, AppError> {
     tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
@@ -108,30 +131,46 @@ pub async fn get_purchases(
 #[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn create_purchase(
     req: RequestContext,
-    Json(request): Json<CreatePurchaseRequest>,
+    ValidatedJson(request): ValidatedJson<CreatePurchaseRequest>,
 ) -> Result<Json<Purchase>, AppError> {
     tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
     tracing::Span::current().record("request_id", req.request_id.to_string());
+    tracing::info!(
+        "Creating purchase: user_id={}, item_id={}, quantity={}",
+        request.user_id,
+        request.item_id,
+        request.quantity
+    );
     Ok(Json(db::create_purchase(req.conn, request).await?))
 }
 
 #[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn create_user(
     req: RequestContext,
-    Json(request): Json<CreateUserRequest>,
+    ValidatedJson(request): ValidatedJson<CreateUserRequest>,
 ) -> Result<Json<User>, AppError> {
     tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
     tracing::Span::current().record("request_id", req.request_id.to_string());
+    tracing::info!(
+        "Creating user: username={}, email={}",
+        request.username,
+        request.email
+    );
     Ok(Json(db::create_user(req.conn, request).await?))
 }
 
 #[tracing::instrument(skip_all, fields(tenant_id, request_id))]
 pub async fn create_item(
     req: RequestContext,
-    Json(request): Json<CreateItemRequest>,
+    ValidatedJson(request): ValidatedJson<CreateItemRequest>,
 ) -> Result<Json<Item>, AppError> {
     tracing::Span::current().record("tenant_id", req.tenant_id.as_str());
     tracing::Span::current().record("request_id", req.request_id.to_string());
+    tracing::info!(
+        "Creating item: name={}, price={}",
+        request.name,
+        request.price
+    );
     Ok(Json(db::create_item(req.conn, request).await?))
 }
 
