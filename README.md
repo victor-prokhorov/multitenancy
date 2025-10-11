@@ -53,3 +53,5 @@ ITEM_ID=$(./target/release/purchase-client create-item "Sandwich" 30.00 10 | jq 
 ./target/release/purchase-client get-purchases $USER_ID
 ./target/release/purchase-client get-user $USER_ID | jq '{id, username, balance}'
 ```
+
+[https://docs.stripe.com/api/idempotent_requests](https://docs.stripe.com/api/idempotent_requests)

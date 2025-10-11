@@ -97,6 +97,17 @@ pub async fn run_all(pool: &PgPool) -> Result<(), MigrationError> {
         include_str!("../migrations/create_ajax_tenant.sql"),
     )
     .await?;
+    let tenants = sqlx::query_scalar::<_, String>("SELECT schema_name FROM public.tenants")
+        .fetch_all(pool)
+        .await?;
+    for tenant in tenants {
+        run_migration(
+            pool,
+            &format!("add_{tenant}_idempotency_table"),
+            &format!(include_str!("../migrations/add_idempotency_table.sql"), tenant),
+        )
+        .await?;
+    }
     Ok(())
 }
 

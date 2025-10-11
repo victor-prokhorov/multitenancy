@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS {}.idempotency(
+	key UUID NOT NULL UNIQUE PRIMARY KEY,
+	response_body JSONB NOT NULL,
+	status_code INT NOT NULL,
+	created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
