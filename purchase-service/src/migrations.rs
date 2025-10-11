@@ -35,15 +35,25 @@ async fn run_migration(pool: &PgPool, name: &str, sql: &str) -> Result<(), Migra
         None => {
             use futures::TryStreamExt;
             use sqlx::Executor;
-            let mut conn = pool.acquire().await?;
-            let mut stream = conn.execute_many(sql);
-            while (stream.try_next().await?).is_some() {}
+            let mut tx = pool.begin().await?;
+            let mut statements = 0;
+            let mut rows_affected = 0;
+            {
+                let mut stream = tx.execute_many(sql);
+                while let Some(result) = stream.try_next().await? {
+                    statements += 1;
+                    rows_affected += result.rows_affected();
+                }
+            }
             sqlx::query("INSERT INTO migrations (name, hash) VALUES ($1, $2)")
                 .bind(name)
                 .bind(&hash)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?;
+            tx.commit().await?;
             tracing::info!("Migration '{name}' completed");
+            tracing::info!("{statements} statements");
+            tracing::info!("{rows_affected} rows affected");
         }
         Some(stored_hash) if stored_hash != hash => {
             tracing::error!("Inconsistent state, migration '{name}' has been modified");
@@ -104,7 +114,10 @@ pub async fn run_all(pool: &PgPool) -> Result<(), MigrationError> {
         run_migration(
             pool,
             &format!("add_{tenant}_idempotency_table"),
-            &format!(include_str!("../migrations/add_idempotency_table.sql"), tenant),
+            &format!(
+                include_str!("../migrations/add_idempotency_table.sql"),
+                tenant
+            ),
         )
         .await?;
     }
