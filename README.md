@@ -1,3 +1,5 @@
+https://docs.stripe.com/api/idempotent_requests
+
 ```sh
 curl -X POST http://localhost:3000/users \
   -H "Tenant-ID: acme_corporation" \
@@ -23,5 +25,3 @@ curl -X POST http://localhost:3000/purchases \
   -H "Content-Type: application/json" \
   -d "{\"user_id\": \"$USER_ID\", \"item_id\": \"$ITEM_ID\", \"quantity\": 2}"
 ```
-
-[https://docs.stripe.com/api/idempotent_requests](https://docs.stripe.com/api/idempotent_requests)
