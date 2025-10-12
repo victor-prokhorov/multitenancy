@@ -27,6 +27,23 @@ purchase=> \dn
 (1 row)
 ```
 
+```text
+TASK [Display Jenkins initial admin password] *************************************************************************************************************************************************
+ok: [13.37.226.167] => {
+    "msg": "Jenkins initial admin password: 1cf82e4de7424f7998f188d7f1dabcff\n"
+}
+
+aws secretsmanager get-secret-value \
+    --secret-id $(tofu output -raw jenkins_credentials_secret_arn) \
+    --query SecretString \
+    --output text | jq .
+{
+  "access_key_id": "AKIA336KHWCLNCIVC7MP",
+  "region": "eu-west-3",
+  "secret_access_key": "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"
+}
+```
+
 ```sh
 tofu destroy
 ```

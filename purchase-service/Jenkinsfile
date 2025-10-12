@@ -1,0 +1,98 @@
+pipeline {
+    agent any
+
+    environment {
+        AWS_REGION = 'eu-west-3'
+        ECR_REGISTRY = '815931043990.dkr.ecr.eu-west-3.amazonaws.com'
+        IMAGE_NAME = 'purchase-api'
+        GIT_COMMIT_SHORT = sh(
+            script: "git rev-parse --short HEAD",
+            returnStdout: true
+        ).trim()
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                dir('purchase-service') {
+                    script {
+                        echo "Building Docker image for commit ${GIT_COMMIT_SHORT}"
+                        sh """
+                            docker build -t ${IMAGE_NAME}:${GIT_COMMIT_SHORT} .
+                            docker tag ${IMAGE_NAME}:${GIT_COMMIT_SHORT} ${IMAGE_NAME}:latest
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('Push to ECR') {
+            when {
+                branch 'main'
+            }
+            steps {
+                script {
+                    withAWS(credentials: 'aws-ecr-credentials', region: "${AWS_REGION}") {
+                        echo "Logging into ECR..."
+                        sh """
+                            aws ecr get-login-password --region ${AWS_REGION} | \
+                            docker login --username AWS --password-stdin ${ECR_REGISTRY}
+                        """
+
+                        echo "Tagging images for ECR..."
+                        sh """
+                            docker tag ${IMAGE_NAME}:${GIT_COMMIT_SHORT} ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}
+                            docker tag ${IMAGE_NAME}:${GIT_COMMIT_SHORT} ${ECR_REGISTRY}/${IMAGE_NAME}:latest
+                        """
+
+                        echo "Pushing images to ECR..."
+                        sh """
+                            docker push ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}
+                            docker push ${ECR_REGISTRY}/${IMAGE_NAME}:latest
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            when {
+                branch 'main'
+            }
+            steps {
+                script {
+                    echo "Deploying to Kubernetes cluster..."
+                    sh """
+                        kubectl set image deployment/purchase-api \
+                            purchase-api=${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT} \
+                            -n production
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            echo "Cleaning up Docker images..."
+            sh """
+                docker rmi ${IMAGE_NAME}:${GIT_COMMIT_SHORT} || true
+                docker rmi ${IMAGE_NAME}:latest || true
+                docker rmi ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT} || true
+                docker rmi ${ECR_REGISTRY}/${IMAGE_NAME}:latest || true
+            """
+        }
+        success {
+            echo "Build ${GIT_COMMIT_SHORT} succeeded!"
+        }
+        failure {
+            echo "Build ${GIT_COMMIT_SHORT} failed!"
+        }
+    }
+}

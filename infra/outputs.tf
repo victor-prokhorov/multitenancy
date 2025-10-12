@@ -38,6 +38,17 @@ output "rds_password_secret_arn" {
   value       = module.rds.password_secret_arn
 }
 
+# Jenkins IAM
+output "jenkins_user_name" {
+  description = "IAM username for Jenkins"
+  value       = module.iam.jenkins_user_name
+}
+
+output "jenkins_credentials_secret_arn" {
+  description = "ARN of Secrets Manager secret containing Jenkins AWS credentials"
+  value       = module.iam.jenkins_credentials_secret_arn
+}
+
 # SSH Connection Commands
 output "ssh_commands" {
   description = "SSH commands to connect to instances"

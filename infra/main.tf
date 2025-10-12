@@ -56,3 +56,11 @@ module "ecr" {
 
   repository_name = var.ecr_repository_name
 }
+
+module "iam" {
+  source = "./iam"
+
+  cluster_name       = var.cluster_name
+  ecr_repository_arn = module.ecr.repository_arn
+  aws_region         = var.aws_region
+}
