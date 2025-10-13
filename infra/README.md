@@ -9,6 +9,7 @@ tofu apply
 ```
 
 ```sh
+tofu refresh
 tofu output
 ```
 

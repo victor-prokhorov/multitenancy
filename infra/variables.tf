@@ -24,7 +24,7 @@ variable "ssh_public_key" {
 variable "k8s_instance_type" {
   description = "Instance type for Kubernetes nodes"
   type        = string
-  default     = "t4g.small"
+  default     = "t4g.medium"
 }
 
 variable "cicd_instance_type" {

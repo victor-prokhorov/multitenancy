@@ -1,0 +1,14 @@
+---
+# Clean reset of cluster
+- hosts: all
+  become: yes
+  tasks:
+    - name: Reset kubeadm
+      shell: kubeadm reset -f
+      ignore_errors: yes
+
+    - name: Clean up
+      shell: |
+        rm -rf /etc/kubernetes /var/lib/kubelet /var/lib/etcd /etc/cni
+        iptables -F && iptables -t nat -F && iptables -t mangle -F && iptables -X
+        systemctl restart containerd
