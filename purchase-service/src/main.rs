@@ -43,6 +43,10 @@ async fn main() {
     }
 }
 
+async fn health_check() -> &'static str {
+    "OK"
+}
+
 async fn run() -> Result<(), InitializationError> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
@@ -57,7 +61,31 @@ async fn run() -> Result<(), InitializationError> {
         .finish();
     tracing::subscriber::set_global_default(subscriber)
         .map_err(|err| InitializationError::Server(Box::new(err)))?;
-    let database_url = env::var("DATABASE_URL").expect("DATABAS_URL must be set");
+
+    // Check if we should run in simple mode (no DB, no TLS) - defaults to true
+    let simple_mode = env::var("SIMPLE_MODE")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(true);
+
+    if simple_mode {
+        tracing::info!("Running in SIMPLE_MODE - no database or TLS");
+        let app = Router::new()
+            .route("/health", get(health_check))
+            .route("/", get(health_check));
+
+        let host = env::var("SERVER_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
+        let port = env::var("SERVER_PORT").unwrap_or_else(|_| "3000".to_string());
+        let addr = format!("{host}:{port}");
+
+        tracing::info!("Starting simple HTTP server on http://{}", addr);
+        let listener = tokio::net::TcpListener::bind(&addr).await?;
+        axum::serve(listener, app)
+            .await
+            .map_err(|err| InitializationError::Server(Box::new(err)))?;
+        return Ok(());
+    }
+
+    let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&database_url)
@@ -65,6 +93,7 @@ async fn run() -> Result<(), InitializationError> {
     tracing::info!("Connected to database");
     migrations::run_all(&pool).await?;
     let app = Router::new()
+        .route("/health", get(health_check))
         .route(
             "/items",
             get(handlers::get_items).post(handlers::create_item),
