@@ -10,10 +10,10 @@ resource "aws_iam_user" "jenkins" {
   }
 }
 
-# Policy for ECR access
+# Policy for Public ECR access
 resource "aws_iam_policy" "jenkins_ecr" {
   name        = "${var.cluster_name}-jenkins-ecr-policy"
-  description = "Allow Jenkins to push/pull images from ECR"
+  description = "Allow Jenkins to push images to Public ECR"
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -21,20 +21,22 @@ resource "aws_iam_policy" "jenkins_ecr" {
       {
         Effect = "Allow"
         Action = [
-          "ecr:GetAuthorizationToken"
+          "ecr-public:GetAuthorizationToken",
+          "sts:GetServiceBearerToken"
         ]
         Resource = "*"
       },
       {
         Effect = "Allow"
         Action = [
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:GetDownloadUrlForLayer",
-          "ecr:BatchGetImage",
-          "ecr:PutImage",
-          "ecr:InitiateLayerUpload",
-          "ecr:UploadLayerPart",
-          "ecr:CompleteLayerUpload"
+          "ecr-public:BatchCheckLayerAvailability",
+          "ecr-public:GetRepositoryPolicy",
+          "ecr-public:DescribeRepositories",
+          "ecr-public:DescribeImages",
+          "ecr-public:InitiateLayerUpload",
+          "ecr-public:UploadLayerPart",
+          "ecr-public:CompleteLayerUpload",
+          "ecr-public:PutImage"
         ]
         Resource = var.ecr_repository_arn
       }

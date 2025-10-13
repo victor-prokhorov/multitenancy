@@ -1,31 +1,7 @@
-resource "aws_ecr_repository" "main" {
-  name                 = var.repository_name
-  image_tag_mutability = "MUTABLE"
+resource "aws_ecrpublic_repository" "main" {
+  repository_name = var.repository_name
 
-  image_scanning_configuration {
-    scan_on_push = true
+  catalog_data {
+    description = "Public ECR repository for ${var.repository_name}"
   }
-
-  encryption_configuration {
-    encryption_type = "AES256"
-  }
-}
-
-resource "aws_ecr_lifecycle_policy" "main" {
-  repository = aws_ecr_repository.main.name
-
-  policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "Keep last 1 image"
-      selection = {
-        tagStatus     = "any"
-        countType     = "imageCountMoreThan"
-        countNumber   = 1
-      }
-      action = {
-        type = "expire"
-      }
-    }]
-  })
 }

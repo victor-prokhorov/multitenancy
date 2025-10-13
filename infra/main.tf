@@ -21,6 +21,12 @@ provider "aws" {
   region = var.aws_region
 }
 
+# Public ECR provider - must use us-east-1 (only region where Public ECR is available)
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+}
+
 module "vpc" {
   source = "./vpc"
 
@@ -55,6 +61,10 @@ module "ecr" {
   source = "./ecr"
 
   repository_name = var.ecr_repository_name
+
+  providers = {
+    aws = aws.us_east_1
+  }
 }
 
 module "iam" {
