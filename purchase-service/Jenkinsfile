@@ -2,8 +2,8 @@ pipeline {
     agent any
 
     environment {
-        AWS_REGION = 'eu-west-3'
-        ECR_REGISTRY = '815931043990.dkr.ecr.eu-west-3.amazonaws.com'
+        AWS_REGION = 'us-east-1'
+        ECR_REGISTRY = 'public.ecr.aws/a5z7b1k9'
         IMAGE_NAME = 'purchase-api'
         GIT_COMMIT_SHORT = sh(
             script: "git rev-parse --short HEAD",
@@ -42,10 +42,10 @@ pipeline {
             steps {
                 script {
                     withAWS(credentials: 'aws-ecr-credentials', region: "${AWS_REGION}") {
-                        echo "Logging into ECR..."
+                        echo "Logging into Public ECR..."
                         sh """
-                            aws ecr get-login-password --region ${AWS_REGION} | \
-                            docker login --username AWS --password-stdin ${ECR_REGISTRY}
+                            aws ecr-public get-login-password --region ${AWS_REGION} | \
+                            docker login --username AWS --password-stdin public.ecr.aws
                         """
 
                         echo "Tagging images for ECR..."
