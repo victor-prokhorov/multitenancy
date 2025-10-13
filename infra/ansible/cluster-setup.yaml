@@ -65,6 +65,7 @@
       shell: |
         kubeadm init \
           --apiserver-advertise-address={{ node_ip.stdout }} \
+          --apiserver-cert-extra-sans={{ ansible_host }} \
           --pod-network-cidr=10.244.0.0/16
       args:
         creates: /etc/kubernetes/admin.conf
@@ -133,3 +134,42 @@
 
     - debug:
         msg: "{{ status.stdout_lines }}"
+
+    - name: Create kubeconfig with public IP for Jenkins
+      shell: |
+        sed 's|https://{{ ansible_default_ipv4.address }}:6443|https://{{ ansible_host }}:6443|g' \
+        /etc/kubernetes/admin.conf > /tmp/kubeconfig-jenkins
+      register: kubeconfig_created
+
+    - name: Fetch kubeconfig for Jenkins
+      fetch:
+        src: /tmp/kubeconfig-jenkins
+        dest: /tmp/kubeconfig-jenkins
+        flat: yes
+
+- name: Configure Jenkins access to cluster
+  hosts: cicd
+  become: yes
+  tasks:
+    - name: Copy kubeconfig to Jenkins server
+      copy:
+        src: /tmp/kubeconfig-jenkins
+        dest: /tmp/kubeconfig
+        mode: '0600'
+
+    - name: Create Jenkins .kube directory
+      file:
+        path: /var/lib/jenkins/.kube
+        state: directory
+        owner: jenkins
+        group: jenkins
+        mode: '0755'
+
+    - name: Install kubeconfig for Jenkins
+      copy:
+        src: /tmp/kubeconfig
+        dest: /var/lib/jenkins/.kube/config
+        remote_src: yes
+        owner: jenkins
+        group: jenkins
+        mode: '0600'
