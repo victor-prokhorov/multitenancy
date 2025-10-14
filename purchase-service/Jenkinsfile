@@ -73,11 +73,23 @@ pipeline {
             }
             steps {
                 script {
-                    echo "Deploying to Kubernetes cluster..."
+                    echo "Applying Kubernetes manifests..."
+                    dir('purchase-service') {
+                        sh """
+                            kubectl apply -f k8s/
+                        """
+                    }
+
+                    echo "Updating deployment image to ${GIT_COMMIT_SHORT}..."
                     sh """
                         kubectl set image deployment/purchase-api \
                             purchase-api=${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT} \
                             -n production
+                    """
+
+                    echo "Waiting for rollout to complete..."
+                    sh """
+                        kubectl rollout status deployment/purchase-api -n production --timeout=5m
                     """
                 }
             }

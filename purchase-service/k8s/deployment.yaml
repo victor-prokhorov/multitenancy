@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: purchase-api
+  namespace: production # why i even chose that it's such a pain to write it every time
+  labels:
+    app: purchase-api
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app: purchase-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: purchase-api
+    spec:
+      containers:
+      - name: purchase-api
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3000
+          name: http
+        # livenessProbe:
+        #   httpGet:
+        #     path: /health
+        #     port: 3000
+        #   initialDelaySeconds: 30
+        #   periodSeconds: 10
+        # readinessProbe:
+        #   httpGet:
+        #     path: /ready
+        #     port: 3000
+        #   initialDelaySeconds: 5
+        #   periodSeconds: 5
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
