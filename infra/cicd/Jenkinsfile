@@ -20,7 +20,7 @@ pipeline {
 
         stage('Build Docker Image') {
             steps {
-                dir('purchase-service') {
+                dir('services/purchase-service') {
                     script {
                         echo "Building Docker image for commit ${GIT_COMMIT_SHORT}"
                         sh """
@@ -74,11 +74,9 @@ pipeline {
             steps {
                 script {
                     echo "Applying Kubernetes manifests..."
-                    dir('purchase-service') {
-                        sh """
-                            kubectl apply -f k8s/
-                        """
-                    }
+                    sh """
+                        kubectl apply -f infra/kubernetes/purchase-service/
+                    """
 
                     echo "Updating deployment image to ${GIT_COMMIT_SHORT}..."
                     sh """
