@@ -48,3 +48,8 @@ aws secretsmanager get-secret-value \
 ```sh
 tofu destroy
 ```
+
+of course it wasn't great idea to store the state locally
+```sh
+$ rsync victorprokhorov@raspberrypi.local:~/multitenancy/infra/terraform.tfstate infra/terraform.tfstate
+```
