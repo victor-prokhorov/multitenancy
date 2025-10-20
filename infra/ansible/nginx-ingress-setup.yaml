@@ -1,0 +1,143 @@
+---
+# NGINX Ingress Controller Setup
+# Provides Layer 7 HTTP/HTTPS routing with production-like load balancing
+# Usage: ansible-playbook -i inventory.ini nginx-ingress-setup.yaml
+
+- name: Install and configure NGINX Ingress Controller
+  hosts: control_plane
+  become: yes
+  vars:
+    ingress_nginx_version: "v1.11.1"
+    # Using hostNetwork to bind directly to node ports 80/443
+    use_host_network: true
+  tasks:
+    - name: Download NGINX Ingress Controller manifest
+      get_url:
+        url: https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-{{ ingress_nginx_version }}/deploy/static/provider/baremetal/deploy.yaml
+        dest: /tmp/nginx-ingress-deploy.yaml
+        mode: '0644'
+
+    - name: Apply NGINX Ingress Controller manifest
+      shell: kubectl apply -f /tmp/nginx-ingress-deploy.yaml
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: ingress_install
+      changed_when: "'created' in ingress_install.stdout or 'configured' in ingress_install.stdout"
+
+    - name: Wait for ingress-nginx namespace
+      shell: kubectl get namespace ingress-nginx
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: ns_check
+      until: ns_check.rc == 0
+      retries: 10
+      delay: 5
+
+    - name: Patch NGINX Ingress to use hostNetwork and pin to control plane
+      shell: |
+        kubectl patch deployment ingress-nginx-controller \
+          -n ingress-nginx \
+          --type=json \
+          -p='[
+            {
+              "op": "add",
+              "path": "/spec/template/spec/hostNetwork",
+              "value": true
+            },
+            {
+              "op": "add",
+              "path": "/spec/template/spec/dnsPolicy",
+              "value": "ClusterFirstWithHostNet"
+            },
+            {
+              "op": "add",
+              "path": "/spec/template/spec/nodeSelector",
+              "value": {
+                "node-role.kubernetes.io/control-plane": ""
+              }
+            },
+            {
+              "op": "add",
+              "path": "/spec/template/spec/tolerations",
+              "value": [
+                {
+                  "key": "node-role.kubernetes.io/control-plane",
+                  "operator": "Exists",
+                  "effect": "NoSchedule"
+                }
+              ]
+            }
+          ]'
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: patch_result
+      changed_when: "'patched' in patch_result.stdout"
+      when: use_host_network
+
+    - name: Wait for NGINX Ingress Controller to be ready
+      shell: kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=120s
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: wait_result
+      retries: 3
+      delay: 10
+      until: wait_result.rc == 0
+
+    - name: Get NGINX Ingress Controller service details
+      shell: kubectl get svc -n ingress-nginx ingress-nginx-controller -o wide
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: ingress_svc
+
+    - name: Get NGINX Ingress Controller pods
+      shell: kubectl get pods -n ingress-nginx -o wide
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: ingress_pods
+
+    - name: Get node where Ingress is running
+      shell: kubectl get pods -n ingress-nginx -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].status.hostIP}'
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: ingress_node_ip
+
+    - name: Get public IP of nodes
+      shell: curl -s http://169.254.169.254/latest/meta-data/public-ipv4
+      register: public_ip
+
+    - name: Installation summary
+      debug:
+        msg:
+          - "============================================"
+          - "NGINX Ingress Controller installed!"
+          - "============================================"
+          - ""
+          - "Configuration:"
+          - "  - Version: {{ ingress_nginx_version }}"
+          - "  - Mode: hostNetwork (ports 80/443)"
+          - "  - Pinned to: Control Plane Node"
+          - "  - Running on node IP: {{ ingress_node_ip.stdout }}"
+          - ""
+          - "Service details:"
+          - "{{ ingress_svc.stdout_lines }}"
+          - ""
+          - "Pods:"
+          - "{{ ingress_pods.stdout_lines }}"
+          - ""
+          - "============================================"
+          - "ALWAYS USE THIS IP FOR ACCESS:"
+          - "  HTTP:  http://{{ public_ip.stdout }}"
+          - "  HTTPS: https://{{ public_ip.stdout }}"
+          - ""
+          - "This is the control plane public IP."
+          - "NGINX is pinned to this node, so this IP"
+          - "will always work."
+          - "============================================"
+          - ""
+          - "Next steps:"
+          - "  1. Create Ingress resources for your services"
+          - "  2. Access via http://{{ public_ip.stdout }}/<path>"
+          - ""
+          - "Example:"
+          - "  kubectl apply -f kubernetes/purchase-service/ingress.yaml"
+          - "  curl http://{{ public_ip.stdout }}/"

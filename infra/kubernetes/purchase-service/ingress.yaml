@@ -1,0 +1,69 @@
+# NGINX Ingress for purchase-api
+#
+# Access: http://51.44.216.65/ (control plane IP)
+#
+# NGINX Ingress is pinned to the control plane node, so always use
+# the control plane public IP to access your services.
+#
+# Traffic flow:
+#   Client → 51.44.216.65:80 → NGINX Ingress → purchase-api Service → Pods
+#
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: purchase-api
+  namespace: production
+  annotations:
+    # NGINX Ingress Controller specific annotations
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    # Enable CORS if needed
+    # nginx.ingress.kubernetes.io/enable-cors: "true"
+    # Rate limiting (optional)
+    # nginx.ingress.kubernetes.io/limit-rps: "100"
+spec:
+  ingressClassName: nginx
+  rules:
+  # Default rule - responds to any hostname
+  - http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: purchase-api
+            port:
+              number: 80
+  # Optional: Add hostname-based routing
+  # - host: api.example.com
+  #   http:
+  #     paths:
+  #     - path: /
+  #       pathType: Prefix
+  #       backend:
+  #         service:
+  #           name: purchase-api
+  #           port:
+  #             number: 80
+---
+# Alternative: Path-based routing example
+# This allows multiple services under different paths
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: purchase-api-path-based
+  namespace: production
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+spec:
+  ingressClassName: nginx
+  rules:
+  - http:
+      paths:
+      # Access via http://NODE_IP/api/purchase/...
+      - path: /api/purchase(/|$)(.*)
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: purchase-api
+            port:
+              number: 80

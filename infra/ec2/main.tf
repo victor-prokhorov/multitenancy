@@ -56,6 +56,24 @@ resource "aws_security_group" "k8s_nodes" {
     description = "Kubelet API"
   }
 
+  # HTTP for Ingress Controller
+  ingress {
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "HTTP for Ingress"
+  }
+
+  # HTTPS for Ingress Controller
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "HTTPS for Ingress"
+  }
+
   # NodePort Services
   ingress {
     from_port   = 30000
@@ -220,6 +238,11 @@ resource "aws_instance" "k8s_control_plane" {
               #!/bin/bash
               hostnamectl set-hostname k8s-control-plane
               EOF
+
+  # Prevent recreation when newer AMIs are released
+  lifecycle {
+    ignore_changes = [ami]
+  }
 }
 
 # Kubernetes worker nodes
@@ -246,6 +269,11 @@ resource "aws_instance" "k8s_workers" {
               #!/bin/bash
               hostnamectl set-hostname k8s-worker-${count.index + 1}
               EOF
+
+  # Prevent recreation when newer AMIs are released
+  lifecycle {
+    ignore_changes = [ami]
+  }
 }
 
 # CI/CD server
@@ -271,6 +299,11 @@ resource "aws_instance" "cicd" {
               #!/bin/bash
               hostnamectl set-hostname cicd
               EOF
+
+  # Prevent recreation when newer AMIs are released
+  lifecycle {
+    ignore_changes = [ami]
+  }
 }
 
 # Monitoring server
@@ -296,4 +329,9 @@ resource "aws_instance" "monitoring" {
               #!/bin/bash
               hostnamectl set-hostname monitoring
               EOF
+
+  # Prevent recreation when newer AMIs are released
+  lifecycle {
+    ignore_changes = [ami]
+  }
 }

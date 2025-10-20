@@ -53,3 +53,8 @@ of course it wasn't great idea to store the state locally
 ```sh
 $ rsync victorprokhorov@raspberrypi.local:~/multitenancy/infra/terraform.tfstate infra/terraform.tfstate
 ```
+
+and pass private key from pi as well
+```sh
+ssh ubuntu@13.37.226.167 -i ~/.ssh/piprivateid
+```

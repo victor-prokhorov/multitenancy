@@ -1,0 +1,101 @@
+---
+# MetalLB Load Balancer Setup
+# Provides external IPs for LoadBalancer services in bare metal Kubernetes
+# Usage: ansible-playbook -i inventory.ini metallb-setup.yaml
+
+- name: Install and configure MetalLB
+  hosts: control_plane
+  become: yes
+  vars:
+    metallb_version: "v0.14.8"
+    # IP range from VPC subnet 10.0.0.0/24 (verified from Terraform state)
+    # Reserved for MetalLB LoadBalancer services
+    # NOTE: In AWS VPC, these IPs are only accessible within the VPC
+    metallb_ip_range: "10.0.0.200-10.0.0.210"
+  tasks:
+    - name: Install MetalLB manifest
+      shell: kubectl apply -f https://raw.githubusercontent.com/metallb/metallb/{{ metallb_version }}/config/manifests/metallb-native.yaml
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: metallb_install
+      changed_when: "'created' in metallb_install.stdout or 'configured' in metallb_install.stdout"
+
+    - name: Wait for MetalLB namespace to be created
+      shell: kubectl get namespace metallb-system
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: ns_check
+      until: ns_check.rc == 0
+      retries: 10
+      delay: 5
+
+    - name: Wait for MetalLB controller to be ready
+      shell: kubectl wait --namespace metallb-system --for=condition=ready pod --selector=app=metallb --timeout=90s
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: wait_result
+      retries: 3
+      delay: 10
+      until: wait_result.rc == 0
+
+    - name: Create MetalLB IP address pool configuration
+      shell: |
+        cat <<EOF | kubectl apply -f -
+        apiVersion: metallb.io/v1beta1
+        kind: IPAddressPool
+        metadata:
+          name: default-pool
+          namespace: metallb-system
+        spec:
+          addresses:
+          - {{ metallb_ip_range }}
+        EOF
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: ippool_result
+      changed_when: "'created' in ippool_result.stdout or 'configured' in ippool_result.stdout"
+
+    - name: Create MetalLB L2Advertisement
+      shell: |
+        cat <<EOF | kubectl apply -f -
+        apiVersion: metallb.io/v1beta1
+        kind: L2Advertisement
+        metadata:
+          name: default-l2advert
+          namespace: metallb-system
+        spec:
+          ipAddressPools:
+          - default-pool
+        EOF
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: l2advert_result
+      changed_when: "'created' in l2advert_result.stdout or 'configured' in l2advert_result.stdout"
+
+    - name: Verify MetalLB installation
+      shell: kubectl get pods -n metallb-system -o wide
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: metallb_pods
+
+    - name: Show MetalLB pods status
+      debug:
+        msg: "{{ metallb_pods.stdout_lines }}"
+
+    - name: Show IPAddressPool configuration
+      shell: kubectl get ipaddresspool -n metallb-system -o yaml
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: ippool_status
+
+    - name: Display IPAddressPool
+      debug:
+        msg: "{{ ippool_status.stdout_lines }}"
+
+    - name: Installation summary
+      debug:
+        msg:
+          - "MetalLB has been successfully installed!"
+          - "IP Address Pool: {{ metallb_ip_range }}"
+          - "To test, create a service with type: LoadBalancer"
+          - "Example: kubectl expose deployment myapp --type=LoadBalancer --port=80"
