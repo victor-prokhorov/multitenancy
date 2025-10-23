@@ -26,8 +26,25 @@ This service is instrumented with comprehensive monitoring and distributed traci
 - Shows service dependencies and performance bottlenecks
 
 ### 4. **Grafana** (Dashboards)
-- Pre-configured with Prometheus and Jaeger data sources
+- Pre-configured with Prometheus, Jaeger, and Loki data sources
 - Create custom dashboards for metrics visualization
+- Pre-built dashboards available for system and application metrics
+
+### 5. **Loki** (Log Aggregation)
+- Collects and indexes logs from multiple sources
+- Query logs using LogQL (similar to PromQL)
+- Integrates with Grafana for unified observability
+
+### 6. **Promtail** (Log Shipper)
+- Collects logs from system files and journals
+- Adds labels and metadata to log streams
+- Pushes logs to Loki for storage and querying
+
+### 7. **Node Exporter** (System Metrics)
+- Exposes system-level metrics (CPU, RAM, disk, network)
+- Essential for infrastructure monitoring
+- Provides 800+ metrics about system health
+- Pre-built Grafana dashboard available
 
 ## Local Development
 
@@ -53,10 +70,20 @@ This service is instrumented with comprehensive monitoring and distributed traci
   - View targets and scrape status
   - Test PromQL queries
 
+- **Loki**: http://localhost:3100
+  - Direct API access for log queries
+  - View via Grafana Explore for better UX
+
+- **Node Exporter**: http://localhost:9100/metrics
+  - System metrics endpoint
+  - CPU, RAM, disk, network metrics
+
 - **Grafana**: http://localhost:3001
   - Default credentials: `admin` / `admin`
   - Create dashboards
   - Set up alerts
+  - Query logs with Loki
+  - Import pre-built dashboards
 
 - **Application Metrics**: http://localhost:3000/metrics
   - Prometheus-formatted metrics endpoint
@@ -123,6 +150,46 @@ curl http://localhost:3000/metrics
    - Request rate: `rate(http_requests_total[5m])`
    - Error rate: `rate(http_requests_errors_total[5m])`
    - P95 latency: `histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))`
+
+### 5. Import Pre-built Dashboards
+
+**System Metrics Dashboard (Node Exporter):**
+1. Go to Dashboards → Import
+2. Upload `monitoring/node-exporter-dashboard.json`
+3. Shows: CPU usage, memory, disk I/O, network traffic, load average
+
+**Application Metrics Dashboard:**
+1. Go to Dashboards → Import
+2. Upload `monitoring/working-dashboard.json`
+3. Shows: HTTP request rates, active requests, health check metrics
+
+### 6. Query Logs with Loki
+
+1. Click "Explore" (compass icon) in Grafana
+2. Select "Loki" as data source
+3. Try these queries:
+   ```logql
+   {job="systemd-journal"}
+   {job="varlogs"}
+   {filename="/var/log/syslog"} |= "error"
+   ```
+
+### 7. View System Metrics
+
+**Check CPU usage:**
+```promql
+100 - (avg(irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)
+```
+
+**Check memory usage:**
+```promql
+(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100
+```
+
+**Check disk space:**
+```promql
+(1 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})) * 100
+```
 
 ## Kubernetes Deployment
 
@@ -224,9 +291,12 @@ If you see warnings about high cardinality metrics:
 
 ## Next Steps
 
+- [x] Set up log aggregation (Loki) for complete observability
+- [x] Add system metrics monitoring (Node Exporter)
 - [ ] Create Grafana dashboards for key business metrics
 - [ ] Set up alerting rules in Prometheus/Grafana
 - [ ] Configure trace sampling for production
 - [ ] Add custom metrics for business KPIs
 - [ ] Deploy monitoring stack to Kubernetes cluster
-- [ ] Set up log aggregation (Loki) for complete observability
+- [ ] Configure application logs to be shipped to Loki
+- [ ] Set up log-based alerts

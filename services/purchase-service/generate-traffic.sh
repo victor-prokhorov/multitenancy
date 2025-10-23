@@ -6,6 +6,8 @@ echo "Press Ctrl+C to stop"
 while true; do
     # Health check
     curl -s http://localhost:3000/health > /dev/null
+    curl -s http://localhost:3000/echo/hi > /dev/null
+    curl -s http://localhost:3000/echo/yoyoyo > /dev/null
 
     # Metrics endpoint
     curl -s http://localhost:3000/metrics > /dev/null

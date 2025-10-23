@@ -10,6 +10,14 @@ datasources:
     jsonData:
       timeInterval: "5s"
 
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://192.168.0.13:3100
+    editable: true
+    jsonData:
+      maxLines: 1000
+
   - name: Jaeger
     type: jaeger
     access: proxy

@@ -1,4 +1,4 @@
-use metrics::{counter, histogram, describe_counter, describe_histogram};
+use metrics::{counter, describe_counter, describe_histogram, histogram};
 use std::time::Instant;
 
 // Metric names
@@ -40,8 +40,8 @@ pub fn record_http_request(method: &str, path: &str, status: u16) {
     counter!(HTTP_REQUESTS_TOTAL, "method" => method.to_string(), "path" => path.to_string(), "status" => status.to_string()).increment(1);
 }
 
-pub fn record_http_duration(method: &str, path: &str, duration_secs: f64) {
-    histogram!(HTTP_REQUEST_DURATION_SECONDS, "method" => method.to_string(), "path" => path.to_string()).record(duration_secs);
+pub fn record_http_duration(path: &str, duration_secs: f64) {
+    histogram!(HTTP_REQUEST_DURATION_SECONDS, "path" => path.to_string()).record(duration_secs);
 }
 
 pub fn record_http_error(method: &str, path: &str, error_type: &str) {
@@ -49,7 +49,8 @@ pub fn record_http_error(method: &str, path: &str, error_type: &str) {
 }
 
 pub fn record_db_query(operation: &str, duration_secs: f64) {
-    histogram!(DB_QUERY_DURATION_SECONDS, "operation" => operation.to_string()).record(duration_secs);
+    histogram!(DB_QUERY_DURATION_SECONDS, "operation" => operation.to_string())
+        .record(duration_secs);
 }
 
 pub fn record_purchase_transaction(tenant_id: &str, status: &str) {

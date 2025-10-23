@@ -1,8 +1,4 @@
-use opentelemetry::{
-    global,
-    trace::TracerProvider as _,
-    KeyValue,
-};
+use opentelemetry::{global, trace::TracerProvider as _, KeyValue};
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::{
     runtime,
@@ -45,8 +41,8 @@ pub fn init_telemetry(service_name: &str) -> Result<(), Box<dyn std::error::Erro
 
     // Create a tracing layer with the configured tracer
     let service_name_owned = service_name.to_string();
-    let telemetry_layer = tracing_opentelemetry::layer()
-        .with_tracer(tracer_provider.tracer(service_name_owned));
+    let telemetry_layer =
+        tracing_opentelemetry::layer().with_tracer(tracer_provider.tracer(service_name_owned));
 
     // Set up tracing subscriber with both console and OpenTelemetry layers
     let fmt_layer = tracing_subscriber::fmt::layer()

@@ -8,7 +8,9 @@ mod telemetry;
 mod tenant;
 mod tenant_middleware;
 
+use app_metrics::Timer;
 use axum::{
+    extract::Path,
     middleware,
     routing::{get, post},
     Router,
@@ -16,7 +18,8 @@ use axum::{
 use axum_server::tls_rustls::RustlsConfig;
 use rustls::server::WebPkiClientVerifier;
 use sqlx::postgres::PgPoolOptions;
-use std::{env, error::Error, fs::File, io::BufReader, sync::Arc};
+use tokio::time;
+use std::{env, error::Error, fs::File, io::BufReader, sync::Arc, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
 enum InitializationError {
@@ -51,6 +54,33 @@ async fn health_check() -> &'static str {
     // Increment a test counter for demonstration
     metrics::counter!("health_check_total").increment(1);
     "OK"
+}
+
+#[tracing::instrument()]
+async fn echo_handler(Path(msg): Path<String>) -> Result<String, String> {
+    let timer = Timer::new();
+    tracing::info!("message received in echo handler {msg}");
+    another_fn_to_call().await;
+    tracing::info!("elapsed secs {}", timer.elapsed_secs());
+    app_metrics::record_http_duration(&msg, timer.elapsed_secs());
+    Ok(msg)
+}
+
+#[tracing::instrument()]
+async fn another_fn_to_call() {
+    tracing::info!("will sleep now inside another span");
+    time::sleep(Duration::from_secs(1)).await;
+    let result = cpu_mini_task();
+    tracing::info!("now little cpu task was completed {}", result);
+}
+
+#[tracing::instrument()]
+fn cpu_mini_task() -> u64 {
+    let mut i = 0;
+    for _ in 0..100000000 {
+        i += 1;
+    }
+    i
 }
 
 async fn metrics_handler(
@@ -91,6 +121,7 @@ async fn run() -> Result<(), InitializationError> {
             .route("/health", get(health_check))
             .route("/", get(health_check))
             .route("/metrics", get(metrics_handler))
+            .route("/echo/{msg}", get(echo_handler))
             .with_state(handle);
 
         let host = env::var("SERVER_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());

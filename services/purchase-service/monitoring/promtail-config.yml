@@ -1,0 +1,44 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions/positions.yaml
+
+clients:
+  - url: http://192.168.0.13:3100/loki/api/v1/push
+
+scrape_configs:
+  # Scrape systemd journal for purchase service logs
+  - job_name: journal
+    journal:
+      json: false
+      max_age: 12h
+      path: /var/log/journal
+      labels:
+        job: systemd-journal
+    relabel_configs:
+      - source_labels: ['__journal__systemd_unit']
+        target_label: 'unit'
+      - source_labels: ['__journal__hostname']
+        target_label: 'hostname'
+
+  # Scrape local log files
+  - job_name: system
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: varlogs
+          __path__: /var/log/*.log
+
+  # This is for capturing application logs from stdout/stderr
+  # You can redirect your purchase service logs to a file and add them here
+  - job_name: purchase-service
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: purchase-service
+          service: purchase-api
+          __path__: /var/log/purchase-service/*.log
