@@ -1,3 +1,4 @@
+use super::app_metrics;
 use super::db::{self, DbError};
 use super::idempotency;
 use super::models::{
@@ -161,6 +162,7 @@ pub async fn create_purchase(
         .await
         .map_err(DbError::Sqlx)?
     {
+        app_metrics::record_idempotency_hit(&req.tenant_id);
         tracing::info!(
             "Returning cached response for idempotency key: {}",
             idempotency_key
@@ -221,6 +223,7 @@ pub async fn create_purchase(
     match db::create_purchase(&mut tx, request).await {
         Ok(result) => {
             tracing::info!("Purchase created: {:?}", result);
+            app_metrics::record_purchase_transaction(&req.tenant_id, "success");
             let response_json = serde_json::to_value(&result).map_err(|e| {
                 tracing::error!("Failed to serialize response: {}", e);
                 DbError::Sqlx(sqlx::Error::Protocol("Failed to serialize response".into()))
@@ -251,6 +254,7 @@ pub async fn create_purchase(
                 DbError::ItemNotFound => (StatusCode::NOT_FOUND, "ItemNotFound"),
                 DbError::Sqlx(_) => unreachable!(),
             };
+            app_metrics::record_purchase_transaction(&req.tenant_id, "failed");
             let error_json = serde_json::json!({"error_type": error_type});
             idempotency::store_idempotency_record(&mut tx, idempotency_key, error_json, status)
                 .await

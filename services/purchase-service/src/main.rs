@@ -1,8 +1,10 @@
+mod app_metrics;
 mod db;
 mod handlers;
 mod idempotency;
 mod migrations;
 mod models;
+mod telemetry;
 mod tenant;
 mod tenant_middleware;
 
@@ -43,8 +45,18 @@ async fn main() {
     }
 }
 
+#[tracing::instrument()]
 async fn health_check() -> &'static str {
+    tracing::info!("health check ok");
+    // Increment a test counter for demonstration
+    metrics::counter!("health_check_total").increment(1);
     "OK"
+}
+
+async fn metrics_handler(
+    handle: axum::extract::State<metrics_exporter_prometheus::PrometheusHandle>,
+) -> String {
+    handle.render()
 }
 
 async fn run() -> Result<(), InitializationError> {
@@ -52,15 +64,21 @@ async fn run() -> Result<(), InitializationError> {
         .install_default()
         .map_err(|_| InitializationError::Tls("Failed to install crypto provider".to_string()))?;
     dotenvy::dotenv().ok();
-    let subscriber = tracing_subscriber::fmt()
-        .compact()
-        .with_file(true)
-        .with_line_number(true)
-        .with_target(true)
-        .with_max_level(tracing::Level::DEBUG)
-        .finish();
-    tracing::subscriber::set_global_default(subscriber)
+
+    // Initialize telemetry (tracing with OpenTelemetry)
+    telemetry::init_telemetry("purchase-service")
+        .map_err(|err| InitializationError::Server(err))?;
+
+    // Set up Prometheus metrics exporter
+    let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
+    let handle = builder
+        .install_recorder()
         .map_err(|err| InitializationError::Server(Box::new(err)))?;
+
+    // Set up metrics descriptions
+    app_metrics::setup_metrics_descriptions();
+
+    tracing::info!("Telemetry and metrics initialized");
 
     // Check if we should run in simple mode (no DB, no TLS) - defaults to true
     let simple_mode = env::var("SIMPLE_MODE")
@@ -71,7 +89,9 @@ async fn run() -> Result<(), InitializationError> {
         tracing::info!("Running in SIMPLE_MODE - no database or TLS");
         let app = Router::new()
             .route("/health", get(health_check))
-            .route("/", get(health_check));
+            .route("/", get(health_check))
+            .route("/metrics", get(metrics_handler))
+            .with_state(handle);
 
         let host = env::var("SERVER_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
         let port = env::var("SERVER_PORT").unwrap_or_else(|_| "3000".to_string());
@@ -82,6 +102,9 @@ async fn run() -> Result<(), InitializationError> {
         axum::serve(listener, app)
             .await
             .map_err(|err| InitializationError::Server(Box::new(err)))?;
+
+        // Shutdown telemetry before exiting
+        telemetry::shutdown_telemetry().await;
         return Ok(());
     }
 
@@ -92,6 +115,13 @@ async fn run() -> Result<(), InitializationError> {
         .await?;
     tracing::info!("Connected to database");
     migrations::run_all(&pool).await?;
+
+    // Create metrics router with its own state
+    let metrics_router = Router::new()
+        .route("/metrics", get(metrics_handler))
+        .with_state(handle);
+
+    // Create the main app with tenant-specific routes
     let app = Router::new()
         .route("/health", get(health_check))
         .route(
@@ -110,6 +140,7 @@ async fn run() -> Result<(), InitializationError> {
             pool.clone(),
             tenant_middleware::tenant_middleware,
         ))
+        .merge(metrics_router)
         .with_state(pool);
     let host = env::var("SERVER_HOST").unwrap_or_else(|err| {
         tracing::debug!("using default SERVER_HOST: {err}");
@@ -167,5 +198,8 @@ async fn run() -> Result<(), InitializationError> {
         .serve(app.into_make_service())
         .await
         .map_err(|err| InitializationError::Server(Box::new(err)))?;
+
+    // Shutdown telemetry before exiting
+    telemetry::shutdown_telemetry().await;
     Ok(())
 }

@@ -22,6 +22,13 @@ tower = "0.4"
 tower-http = { version = "0.5", features = ["cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-opentelemetry = "0.27"
+opentelemetry = { version = "0.26", features = ["trace", "metrics"] }
+opentelemetry_sdk = { version = "0.26", features = ["rt-tokio"] }
+opentelemetry-otlp = { version = "0.26", features = ["grpc-tonic", "trace", "metrics"] }
+opentelemetry-semantic-conventions = "0.26"
+metrics = "0.24"
+metrics-exporter-prometheus = "0.16"
 uuid = { version = "1.18", features = ["v4", "serde"] }
 
 [dev-dependencies]
