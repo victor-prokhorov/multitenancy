@@ -135,10 +135,10 @@
     - debug:
         msg: "{{ status.stdout_lines }}"
 
-    - name: Create kubeconfig with public IP for Jenkins
+    - name: Create kubeconfig with internal IP for Jenkins
       shell: |
-        sed 's|https://{{ ansible_default_ipv4.address }}:6443|https://{{ ansible_host }}:6443|g' \
-        /etc/kubernetes/admin.conf > /tmp/kubeconfig-jenkins
+        # Use internal IP instead of public IP - more reliable and cert is valid for it
+        cp /etc/kubernetes/admin.conf /tmp/kubeconfig-jenkins
       register: kubeconfig_created
 
     - name: Fetch kubeconfig for Jenkins
