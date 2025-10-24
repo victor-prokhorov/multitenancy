@@ -25,7 +25,7 @@ spec:
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: "http://13.36.240.160:4317"
         - name: DATABASE_HOST
-          value: "postgres-service"
+          value: "purchase.c30wgq0y0g2i.eu-west-3.rds.amazonaws.com"
         - name: DATABASE_PORT
           value: "5432"
         - name: DATABASE_NAME
