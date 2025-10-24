@@ -34,24 +34,8 @@ spec:
           value: "http://13.36.240.160:4317"
         - name: RUST_LOG
           value: "info,purchase_api=debug"
-        - name: DATABASE_HOST
-          value: "purchase.c30wgq0y0g2i.eu-west-3.rds.amazonaws.com"
-        - name: DATABASE_PORT
-          value: "5432"
-        - name: DATABASE_NAME
-          value: "purchase"
-        - name: DATABASE_USER
-          valueFrom:
-            secretKeyRef:
-              name: purchase-db-secret
-              key: username
-        - name: DATABASE_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: purchase-db-secret
-              key: password
         - name: DATABASE_URL
-          value: "postgresql://$(DATABASE_USER):$(DATABASE_PASSWORD)@$(DATABASE_HOST):$(DATABASE_PORT)/$(DATABASE_NAME)?sslmode=require"
+          value: "postgresql://postgres:ad)WZJ(E#bnYLr[3U{67K4Q$IfW1MN97@purchase.c30wgq0y0g2i.eu-west-3.rds.amazonaws.com:5432/purchase?sslmode=require"
         ports:
         - containerPort: 3000
           name: http
