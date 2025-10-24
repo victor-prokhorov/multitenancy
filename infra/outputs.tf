@@ -55,7 +55,6 @@ output "ssh_commands" {
   value = {
     k8s_control_plane = "ssh ubuntu@${module.ec2.k8s_control_plane_public_ip}"
     k8s_worker_1      = "ssh ubuntu@${module.ec2.k8s_worker_public_ips[0]}"
-    k8s_worker_2      = "ssh ubuntu@${module.ec2.k8s_worker_public_ips[1]}"
     cicd              = "ssh ubuntu@${module.ec2.cicd_public_ip}"
     monitoring        = "ssh ubuntu@${module.ec2.monitoring_public_ip}"
   }

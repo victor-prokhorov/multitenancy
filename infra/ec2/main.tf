@@ -274,7 +274,7 @@ resource "aws_instance" "k8s_control_plane" {
 
 # Kubernetes worker nodes
 resource "aws_instance" "k8s_workers" {
-  count         = 2
+  count         = 1
   ami           = data.aws_ami.ubuntu_arm64.id
   instance_type = var.k8s_instance_type
   key_name      = aws_key_pair.main.key_name
