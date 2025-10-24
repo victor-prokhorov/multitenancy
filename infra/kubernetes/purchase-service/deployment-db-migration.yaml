@@ -8,6 +8,7 @@ metadata:
     component: migration
 spec:
   backoffLimit: 3
+  ttlSecondsAfterFinished: 300  # Keep job around for 5 minutes after completion/failure
   template:
     metadata:
       labels:

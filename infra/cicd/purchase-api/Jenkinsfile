@@ -99,21 +99,21 @@ pipeline {
                     """
 
                     echo "Waiting for migration to complete..."
-                    sh """
-                        kubectl wait --for=condition=complete --timeout=1m job/purchase-api-migration -n production || true
-                    """
+                    def migrationSuccess = sh(
+                        script: "kubectl wait --for=condition=complete --timeout=1m job/purchase-api-migration -n production",
+                        returnStatus: true
+                    )
 
                     echo "Migration pod logs:"
                     sh """
                         kubectl logs -n production -l component=migration --tail=100 || echo "No logs available yet"
                     """
 
-                    echo "Migration completed successfully!"
+                    if (migrationSuccess != 0) {
+                        error("Migration job failed or timed out!")
+                    }
 
-                    // Show migration logs for debugging
-                    sh """
-                        kubectl logs job/purchase-api-migration -n production
-                    """
+                    echo "Migration completed successfully!"
                 }
             }
         }
