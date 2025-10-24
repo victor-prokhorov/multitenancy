@@ -1,5 +1,24 @@
 https://docs.stripe.com/api/idempotent_requests
 
+## Setup
+
+### Create Database Secret in Kubernetes
+
+Before deploying, create the database secret in the production namespace:
+
+```sh
+kubectl create secret generic purchase-db-secret \
+  --from-literal=username="postgres" \
+  --from-literal=password="ad)WZJ(E#bnYLr[3U{67K4Q\$IfW1MN97" \
+  --from-literal=host="purchase.c30wgq0y0g2i.eu-west-3.rds.amazonaws.com" \
+  --from-literal=port="5432" \
+  --from-literal=database="purchase" \
+  --namespace=production
+
+# Verify it was created
+kubectl get secret purchase-db-secret -n production
+```
+
 ## Database Connection
 
 To connect to the production RDS database:
