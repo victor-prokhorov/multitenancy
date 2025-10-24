@@ -23,6 +23,11 @@ spec:
       containers:
       - name: purchase-api
         imagePullPolicy: Always
+        env:
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: "http://13.36.240.160:4317"
+        - name: RUST_LOG
+          value: "info,purchase_api=debug"
         ports:
         - containerPort: 3000
           name: http

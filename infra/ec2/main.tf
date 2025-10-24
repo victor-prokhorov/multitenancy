@@ -195,6 +195,33 @@ resource "aws_security_group" "monitoring" {
     description = "AlertManager"
   }
 
+  # Jaeger UI
+  ingress {
+    from_port   = 16686
+    to_port     = 16686
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "Jaeger UI"
+  }
+
+  # Jaeger OTLP gRPC receiver
+  ingress {
+    from_port   = 4317
+    to_port     = 4317
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "Jaeger OTLP gRPC"
+  }
+
+  # Jaeger OTLP HTTP receiver
+  ingress {
+    from_port   = 4318
+    to_port     = 4318
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "Jaeger OTLP HTTP"
+  }
+
   # Allow all outbound traffic
   egress {
     from_port   = 0
