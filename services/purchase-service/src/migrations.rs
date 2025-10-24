@@ -24,8 +24,12 @@ fn hash_migration(content: &str) -> String {
     format!("{:x}", hasher.finish())
 }
 
+#[tracing::instrument(skip(pool, sql), fields(migration_name = %name, migration_hash))]
 async fn run_migration(pool: &PgPool, name: &str, sql: &str) -> Result<(), MigrationError> {
     let hash = hash_migration(sql);
+    tracing::Span::current().record("migration_hash", &hash);
+
+    tracing::info!("Checking migration status");
     let existing_hash: Option<String> =
         sqlx::query_scalar("SELECT hash FROM migrations WHERE name = $1")
             .bind(name)
@@ -33,6 +37,7 @@ async fn run_migration(pool: &PgPool, name: &str, sql: &str) -> Result<(), Migra
             .await?;
     match existing_hash {
         None => {
+            tracing::info!("Running new migration '{name}'");
             use futures::TryStreamExt;
             use sqlx::Executor;
             let mut tx = pool.begin().await?;
@@ -51,8 +56,8 @@ async fn run_migration(pool: &PgPool, name: &str, sql: &str) -> Result<(), Migra
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
-            tracing::info!("Migration '{name}' completed");
-            tracing::info!("{statements} statements");
+            tracing::info!("Migration '{name}' completed successfully");
+            tracing::info!("{statements} statements executed");
             tracing::info!("{rows_affected} rows affected");
         }
         Some(stored_hash) if stored_hash != hash => {
@@ -60,13 +65,16 @@ async fn run_migration(pool: &PgPool, name: &str, sql: &str) -> Result<(), Migra
             return Err(MigrationError::InconsistentSchema(name.to_string()));
         }
         Some(_) => {
-            tracing::debug!("Migration '{name}' matching stored hash has already been completed");
+            tracing::debug!("Migration '{name}' already applied (hash matches)");
         }
     }
     Ok(())
 }
 
+#[tracing::instrument(skip(pool))]
 pub async fn run_all(pool: &PgPool) -> Result<(), MigrationError> {
+    tracing::info!("Starting database migrations");
+
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS migrations (
             name VARCHAR(256) PRIMARY KEY,
@@ -76,6 +84,9 @@ pub async fn run_all(pool: &PgPool) -> Result<(), MigrationError> {
     )
     .execute(pool)
     .await?;
+
+    tracing::info!("Migrations table ready");
+
     run_migration(
         pool,
         "initial_schema",
@@ -178,5 +189,7 @@ async fn remove_acme_data_from_public(pool: &PgPool) -> Result<(), MigrationErro
         include_str!("../migrations/remove_acme_data_from_public.sql"),
     )
     .await?;
+
+    tracing::info!("All migrations completed successfully");
     Ok(())
 }

@@ -17,10 +17,13 @@ spec:
       restartPolicy: OnFailure
       containers:
       - name: migration
+        image: public.ecr.aws/a5z7b1k9/purchase-api:latest
         imagePullPolicy: Always
         env:
         - name: SERVICE_MODE
           value: "migration"
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: "http://13.36.240.160:4317"
         - name: DATABASE_HOST
           value: "postgres-service"
         - name: DATABASE_PORT

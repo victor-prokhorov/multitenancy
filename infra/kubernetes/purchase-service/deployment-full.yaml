@@ -25,6 +25,7 @@ spec:
     spec:
       containers:
       - name: purchase-api
+        image: public.ecr.aws/a5z7b1k9/purchase-api:latest
         imagePullPolicy: Always
         env:
         - name: SERVICE_MODE

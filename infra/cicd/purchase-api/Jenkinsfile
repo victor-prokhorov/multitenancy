@@ -64,6 +64,48 @@ pipeline {
             }
         }
 
+        stage('Run Database Migration') {
+            when {
+                anyOf {
+                    branch 'main'
+                    expression { env.GIT_BRANCH == 'origin/main' }
+                }
+            }
+            steps {
+                script {
+                    echo "Applying namespace and secrets (if not exists)..."
+                    sh """
+                        kubectl apply -f infra/kubernetes/purchase-service/namespace.yaml || true
+                    """
+
+                    echo "Running database migration job..."
+                    // Delete any previous migration job
+                    sh """
+                        kubectl delete job purchase-api-migration -n production --ignore-not-found=true
+                    """
+
+                    // Update migration job with new image
+                    sh """
+                        sed 's|imagePullPolicy: Always|image: ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}\\n        imagePullPolicy: Always|' \
+                            infra/kubernetes/purchase-service/deployment-db-migration.yaml | \
+                            kubectl apply -f -
+                    """
+
+                    echo "Waiting for migration to complete..."
+                    sh """
+                        kubectl wait --for=condition=complete --timeout=5m job/purchase-api-migration -n production
+                    """
+
+                    echo "Migration completed successfully!"
+
+                    // Show migration logs for debugging
+                    sh """
+                        kubectl logs job/purchase-api-migration -n production
+                    """
+                }
+            }
+        }
+
         stage('Deploy to Kubernetes') {
             when {
                 anyOf {
@@ -73,21 +115,40 @@ pipeline {
             }
             steps {
                 script {
-                    echo "Applying Kubernetes manifests..."
+                    echo "Applying Kubernetes service and ingress manifests..."
                     sh """
-                        kubectl apply -f infra/kubernetes/purchase-service/
+                        kubectl apply -f infra/kubernetes/purchase-service/service.yaml
+                        kubectl apply -f infra/kubernetes/purchase-service/ingress.yaml
                     """
 
-                    echo "Updating deployment image to ${GIT_COMMIT_SHORT}..."
+                    echo "Applying deployment manifests..."
+                    sh """
+                        kubectl apply -f infra/kubernetes/purchase-service/deployment.yaml
+                        kubectl apply -f infra/kubernetes/purchase-service/deployment-full.yaml
+                    """
+
+                    echo "Updating simple deployment image to ${GIT_COMMIT_SHORT}..."
                     sh """
                         kubectl set image deployment/purchase-api \
                             purchase-api=${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT} \
                             -n production
                     """
 
-                    echo "Waiting for rollout to complete..."
+                    echo "Updating full deployment image to ${GIT_COMMIT_SHORT}..."
+                    sh """
+                        kubectl set image deployment/purchase-api-full \
+                            purchase-api=${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT} \
+                            -n production
+                    """
+
+                    echo "Waiting for simple deployment rollout to complete..."
                     sh """
                         kubectl rollout status deployment/purchase-api -n production --timeout=5m
+                    """
+
+                    echo "Waiting for full deployment rollout to complete..."
+                    sh """
+                        kubectl rollout status deployment/purchase-api-full -n production --timeout=5m
                     """
                 }
             }
