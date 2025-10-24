@@ -210,62 +210,78 @@ async fn run() -> Result<(), InitializationError> {
         ))
         .merge(metrics_router)
         .with_state(pool);
+
     let host = env::var("SERVER_HOST").unwrap_or_else(|err| {
         tracing::debug!("using default SERVER_HOST: {err}");
-        "127.0.0.1".to_string()
+        "0.0.0.0".to_string()
     });
     let port = env::var("SERVER_PORT").unwrap_or_else(|err| {
         tracing::debug!("using default SERVER_PORT: {err}");
         "3000".to_string()
     });
     let addr = format!("{host}:{port}");
-    let cert_path =
-        env::var("TLS_CERT_PATH").unwrap_or_else(|_| "../certs/server-cert.pem".to_string());
-    let key_path =
-        env::var("TLS_KEY_PATH").unwrap_or_else(|_| "../certs/server-key.pem".to_string());
-    let ca_cert_path =
-        env::var("TLS_CA_CERT_PATH").unwrap_or_else(|_| "../certs/ca-cert.pem".to_string());
-    tracing::info!("Loading TLS certificates");
-    tracing::debug!(
-        "Cert: {}, Key: {}, CA: {}",
-        cert_path,
-        key_path,
-        ca_cert_path
-    );
-    let cert_file = File::open(&cert_path)?;
-    let key_file = File::open(&key_path)?;
-    let ca_cert_file = File::open(&ca_cert_path)?;
-    let mut cert_reader = BufReader::new(cert_file);
-    let mut key_reader = BufReader::new(key_file);
-    let mut ca_cert_reader = BufReader::new(ca_cert_file);
-    let certs = rustls_pemfile::certs(&mut cert_reader)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| InitializationError::Tls(format!("Failed to load server cert: {e}")))?;
-    let key = rustls_pemfile::private_key(&mut key_reader)
-        .map_err(|e| InitializationError::Tls(format!("Failed to load private key: {e}")))?
-        .ok_or_else(|| InitializationError::Tls("No private key found".to_string()))?;
-    let ca_certs = rustls_pemfile::certs(&mut ca_cert_reader)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| InitializationError::Tls(format!("Failed to load CA cert: {e}")))?;
-    let mut root_cert_store = rustls::RootCertStore::empty();
-    for cert in ca_certs {
-        root_cert_store
-            .add(cert)
-            .map_err(|e| InitializationError::Tls(format!("Failed to add CA cert: {e}")))?;
+
+    // Check if TLS should be enabled
+    let enable_tls = env::var("ENABLE_TLS")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+
+    if enable_tls {
+        tracing::info!("TLS enabled - starting mTLS server");
+        let cert_path =
+            env::var("TLS_CERT_PATH").unwrap_or_else(|_| "../certs/server-cert.pem".to_string());
+        let key_path =
+            env::var("TLS_KEY_PATH").unwrap_or_else(|_| "../certs/server-key.pem".to_string());
+        let ca_cert_path =
+            env::var("TLS_CA_CERT_PATH").unwrap_or_else(|_| "../certs/ca-cert.pem".to_string());
+        tracing::info!("Loading TLS certificates");
+        tracing::debug!(
+            "Cert: {}, Key: {}, CA: {}",
+            cert_path,
+            key_path,
+            ca_cert_path
+        );
+        let cert_file = File::open(&cert_path)?;
+        let key_file = File::open(&key_path)?;
+        let ca_cert_file = File::open(&ca_cert_path)?;
+        let mut cert_reader = BufReader::new(cert_file);
+        let mut key_reader = BufReader::new(key_file);
+        let mut ca_cert_reader = BufReader::new(ca_cert_file);
+        let certs = rustls_pemfile::certs(&mut cert_reader)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| InitializationError::Tls(format!("Failed to load server cert: {e}")))?;
+        let key = rustls_pemfile::private_key(&mut key_reader)
+            .map_err(|e| InitializationError::Tls(format!("Failed to load private key: {e}")))?
+            .ok_or_else(|| InitializationError::Tls("No private key found".to_string()))?;
+        let ca_certs = rustls_pemfile::certs(&mut ca_cert_reader)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| InitializationError::Tls(format!("Failed to load CA cert: {e}")))?;
+        let mut root_cert_store = rustls::RootCertStore::empty();
+        for cert in ca_certs {
+            root_cert_store
+                .add(cert)
+                .map_err(|e| InitializationError::Tls(format!("Failed to add CA cert: {e}")))?;
+        }
+        let client_verifier = WebPkiClientVerifier::builder(Arc::new(root_cert_store))
+            .build()
+            .map_err(|e| InitializationError::Tls(format!("Failed to build client verifier: {e}")))?;
+        let rustls_config = rustls::ServerConfig::builder()
+            .with_client_cert_verifier(client_verifier)
+            .with_single_cert(certs, key)
+            .map_err(|e| InitializationError::Tls(format!("Failed to build TLS config: {e}")))?;
+        let tls_config = RustlsConfig::from_config(Arc::new(rustls_config));
+        tracing::info!("Starting mTLS server on https://{}", addr);
+        axum_server::bind_rustls(addr.parse().unwrap(), tls_config)
+            .serve(app.into_make_service())
+            .await
+            .map_err(|err| InitializationError::Server(Box::new(err)))?;
+    } else {
+        tracing::info!("TLS disabled - starting HTTP server on http://{}", addr);
+        let listener = tokio::net::TcpListener::bind(&addr).await?;
+        axum::serve(listener, app)
+            .await
+            .map_err(|err| InitializationError::Server(Box::new(err)))?;
     }
-    let client_verifier = WebPkiClientVerifier::builder(Arc::new(root_cert_store))
-        .build()
-        .map_err(|e| InitializationError::Tls(format!("Failed to build client verifier: {e}")))?;
-    let rustls_config = rustls::ServerConfig::builder()
-        .with_client_cert_verifier(client_verifier)
-        .with_single_cert(certs, key)
-        .map_err(|e| InitializationError::Tls(format!("Failed to build TLS config: {e}")))?;
-    let tls_config = RustlsConfig::from_config(Arc::new(rustls_config));
-    tracing::info!("Starting mTLS server on https://{}", addr);
-    axum_server::bind_rustls(addr.parse().unwrap(), tls_config)
-        .serve(app.into_make_service())
-        .await
-        .map_err(|err| InitializationError::Server(Box::new(err)))?;
 
     // Shutdown telemetry before exiting
     telemetry::shutdown_telemetry().await;
