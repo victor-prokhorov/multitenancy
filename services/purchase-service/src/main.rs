@@ -176,20 +176,29 @@ async fn run() -> Result<(), InitializationError> {
     }
 
     // Full mode: connect to database and run migrations
+    tracing::info!("FULL mode - initializing database connection");
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+    tracing::info!("Database URL configured (length: {} chars)", database_url.len());
+
+    tracing::info!("Creating connection pool...");
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&database_url)
         .await?;
-    tracing::info!("Connected to database");
+    tracing::info!("✓ Connected to database successfully");
+
+    tracing::info!("Running database migrations...");
     migrations::run_all(&pool).await?;
+    tracing::info!("✓ Database migrations completed");
 
     // Create metrics router with its own state
+    tracing::info!("Setting up metrics router...");
     let metrics_router = Router::new()
         .route("/metrics", get(metrics_handler))
         .with_state(handle);
 
     // Create the main app with tenant-specific routes
+    tracing::info!("Setting up application routes...");
     let app = Router::new()
         .route("/health", get(health_check))
         .route(
@@ -210,6 +219,7 @@ async fn run() -> Result<(), InitializationError> {
         ))
         .merge(metrics_router)
         .with_state(pool);
+    tracing::info!("✓ Application routes configured");
 
     let host = env::var("SERVER_HOST").unwrap_or_else(|err| {
         tracing::debug!("using default SERVER_HOST: {err}");
@@ -220,11 +230,13 @@ async fn run() -> Result<(), InitializationError> {
         "3000".to_string()
     });
     let addr = format!("{host}:{port}");
+    tracing::info!("Server will bind to: {}", addr);
 
     // Check if TLS should be enabled
     let enable_tls = env::var("ENABLE_TLS")
         .map(|v| v == "true" || v == "1")
         .unwrap_or(false);
+    tracing::info!("TLS enabled: {}", enable_tls);
 
     if enable_tls {
         tracing::info!("TLS enabled - starting mTLS server");
@@ -277,13 +289,18 @@ async fn run() -> Result<(), InitializationError> {
             .map_err(|err| InitializationError::Server(Box::new(err)))?;
     } else {
         tracing::info!("TLS disabled - starting HTTP server on http://{}", addr);
+        tracing::info!("Binding to address...");
         let listener = tokio::net::TcpListener::bind(&addr).await?;
+        tracing::info!("✓ Server bound successfully");
+        tracing::info!("🚀 HTTP server starting - ready to accept connections!");
         axum::serve(listener, app)
             .await
             .map_err(|err| InitializationError::Server(Box::new(err)))?;
     }
 
+    tracing::info!("Server shutting down...");
     // Shutdown telemetry before exiting
     telemetry::shutdown_telemetry().await;
+    tracing::info!("Goodbye!");
     Ok(())
 }
