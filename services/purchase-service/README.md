@@ -1,5 +1,32 @@
 https://docs.stripe.com/api/idempotent_requests
 
+## Database Connection
+
+To connect to the production RDS database:
+
+```sh
+export PGPASSWORD='ad)WZJ(E#bnYLr[3U{67K4Q$IfW1MN97'
+psql -h purchase.c30wgq0y0g2i.eu-west-3.rds.amazonaws.com -p 5432 -U postgres -d purchase --set=sslmode=require
+```
+
+Useful queries:
+```sql
+-- See which migrations have been applied
+SELECT * FROM migrations ORDER BY executed_at;
+
+-- See all schemas (multi-tenancy)
+SELECT schema_name FROM information_schema.schemata;
+
+-- See tables in public schema
+\dt public.*
+
+-- See tables in tenant schemas
+\dt acme_corporation.*
+\dt ajax.*
+```
+
+## API Examples
+
 ```sh
 curl -X POST http://localhost:3000/users \
   -H "Tenant-ID: acme_corporation" \
