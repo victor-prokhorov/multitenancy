@@ -119,7 +119,7 @@ async fn run() -> Result<(), InitializationError> {
             "full"
         }
     } else {
-        env::var("SERVICE_MODE").unwrap_or_else(|_| "simple".to_string())
+        &env::var("SERVICE_MODE").unwrap_or_else(|_| "simple".to_string())
     };
 
     let service_mode = service_mode.to_lowercase();
