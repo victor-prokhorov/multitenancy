@@ -93,7 +93,7 @@ pipeline {
 
                     echo "Waiting for migration to complete..."
                     sh """
-                        kubectl wait --for=condition=complete --timeout=2m job/purchase-api-migration -n production
+                        kubectl wait --for=condition=complete --timeout=1m job/purchase-api-migration -n production
                     """
 
                     echo "Migration completed successfully!"
@@ -143,12 +143,12 @@ pipeline {
 
                     echo "Waiting for simple deployment rollout to complete..."
                     sh """
-                        kubectl rollout status deployment/purchase-api -n production --timeout=2m
+                        kubectl rollout status deployment/purchase-api -n production --timeout=1m
                     """
 
                     echo "Waiting for full deployment rollout to complete..."
                     sh """
-                        kubectl rollout status deployment/purchase-api-full -n production --timeout=2m
+                        kubectl rollout status deployment/purchase-api-full -n production --timeout=1m
                     """
                 }
             }
