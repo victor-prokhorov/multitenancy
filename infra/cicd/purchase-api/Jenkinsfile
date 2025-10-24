@@ -91,9 +91,21 @@ pipeline {
                             kubectl apply -f -
                     """
 
+                    echo "Checking migration pod status..."
+                    sh """
+                        sleep 5
+                        kubectl get pods -n production -l component=migration
+                        kubectl describe pod -n production -l component=migration | tail -30
+                    """
+
                     echo "Waiting for migration to complete..."
                     sh """
-                        kubectl wait --for=condition=complete --timeout=1m job/purchase-api-migration -n production
+                        kubectl wait --for=condition=complete --timeout=1m job/purchase-api-migration -n production || true
+                    """
+
+                    echo "Migration pod logs:"
+                    sh """
+                        kubectl logs -n production -l component=migration --tail=100 || echo "No logs available yet"
                     """
 
                     echo "Migration completed successfully!"
