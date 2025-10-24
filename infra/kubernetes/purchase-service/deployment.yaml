@@ -6,7 +6,7 @@ metadata:
   labels:
     app: purchase-api
 spec:
-  replicas: 4
+  replicas: 2
   selector:
     matchLabels:
       app: purchase-api
@@ -24,6 +24,8 @@ spec:
       - name: purchase-api
         imagePullPolicy: Always
         env:
+        - name: SERVICE_MODE
+          value: "simple"
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: "http://13.36.240.160:4317"
         - name: RUST_LOG

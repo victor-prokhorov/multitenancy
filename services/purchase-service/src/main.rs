@@ -110,35 +110,72 @@ async fn run() -> Result<(), InitializationError> {
 
     tracing::info!("Telemetry and metrics initialized");
 
-    // Check if we should run in simple mode (no DB, no TLS) - defaults to true
-    let simple_mode = env::var("SIMPLE_MODE")
-        .map(|v| v == "true" || v == "1")
-        .unwrap_or(true);
+    // Determine service mode: simple, full, or migration
+    // For backward compatibility, check SIMPLE_MODE first, then SERVICE_MODE
+    let service_mode = if let Ok(simple_mode) = env::var("SIMPLE_MODE") {
+        if simple_mode == "true" || simple_mode == "1" {
+            "simple"
+        } else {
+            "full"
+        }
+    } else {
+        env::var("SERVICE_MODE").unwrap_or_else(|_| "simple".to_string())
+    };
 
-    if simple_mode {
-        tracing::info!("Running in SIMPLE_MODE - no database or TLS");
-        let app = Router::new()
-            .route("/health", get(health_check))
-            .route("/", get(health_check))
-            .route("/metrics", get(metrics_handler))
-            .route("/echo/{msg}", get(echo_handler))
-            .with_state(handle);
+    let service_mode = service_mode.to_lowercase();
+    tracing::info!("Running in mode: {}", service_mode);
 
-        let host = env::var("SERVER_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
-        let port = env::var("SERVER_PORT").unwrap_or_else(|_| "3000".to_string());
-        let addr = format!("{host}:{port}");
+    match service_mode.as_str() {
+        "simple" => {
+            tracing::info!("SIMPLE mode - no database or TLS");
+            let app = Router::new()
+                .route("/health", get(health_check))
+                .route("/", get(health_check))
+                .route("/metrics", get(metrics_handler))
+                .route("/echo/{msg}", get(echo_handler))
+                .with_state(handle);
 
-        tracing::info!("Starting simple HTTP server on http://{}", addr);
-        let listener = tokio::net::TcpListener::bind(&addr).await?;
-        axum::serve(listener, app)
-            .await
-            .map_err(|err| InitializationError::Server(Box::new(err)))?;
+            let host = env::var("SERVER_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
+            let port = env::var("SERVER_PORT").unwrap_or_else(|_| "3000".to_string());
+            let addr = format!("{host}:{port}");
 
-        // Shutdown telemetry before exiting
-        telemetry::shutdown_telemetry().await;
-        return Ok(());
+            tracing::info!("Starting simple HTTP server on http://{}", addr);
+            let listener = tokio::net::TcpListener::bind(&addr).await?;
+            axum::serve(listener, app)
+                .await
+                .map_err(|err| InitializationError::Server(Box::new(err)))?;
+
+            // Shutdown telemetry before exiting
+            telemetry::shutdown_telemetry().await;
+            return Ok(());
+        }
+        "migration" => {
+            tracing::info!("MIGRATION mode - run migrations only");
+            let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+            let pool = PgPoolOptions::new()
+                .max_connections(5)
+                .connect(&database_url)
+                .await?;
+            tracing::info!("Connected to database");
+
+            migrations::run_all(&pool).await?;
+            tracing::info!("Migrations completed successfully");
+
+            // Shutdown telemetry before exiting
+            telemetry::shutdown_telemetry().await;
+            return Ok(());
+        }
+        "full" => {
+            tracing::info!("FULL mode - running with database and TLS");
+        }
+        _ => {
+            return Err(InitializationError::Server(
+                format!("Invalid SERVICE_MODE: {}. Must be 'simple', 'full', or 'migration'", service_mode).into()
+            ));
+        }
     }
 
+    // Full mode: connect to database and run migrations
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     let pool = PgPoolOptions::new()
         .max_connections(5)
