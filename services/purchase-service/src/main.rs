@@ -95,22 +95,7 @@ async fn run() -> Result<(), InitializationError> {
         .map_err(|_| InitializationError::Tls("Failed to install crypto provider".to_string()))?;
     dotenvy::dotenv().ok();
 
-    // Initialize telemetry (tracing with OpenTelemetry)
-    telemetry::init_telemetry("purchase-service")
-        .map_err(|err| InitializationError::Server(err))?;
-
-    // Set up Prometheus metrics exporter
-    let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
-    let handle = builder
-        .install_recorder()
-        .map_err(|err| InitializationError::Server(Box::new(err)))?;
-
-    // Set up metrics descriptions
-    app_metrics::setup_metrics_descriptions();
-
-    tracing::info!("Telemetry and metrics initialized");
-
-    // Determine service mode: simple, full, or migration
+    // Determine service mode first (before telemetry initialization)
     // For backward compatibility, check SIMPLE_MODE first, then SERVICE_MODE
     let service_mode = if let Ok(simple_mode) = env::var("SIMPLE_MODE") {
         if simple_mode == "true" || simple_mode == "1" {
@@ -123,6 +108,21 @@ async fn run() -> Result<(), InitializationError> {
     };
 
     let service_mode = service_mode.to_lowercase();
+
+    // Initialize telemetry with service mode
+    telemetry::init_telemetry("purchase-service", Some(&service_mode))
+        .map_err(|err| InitializationError::Server(err))?;
+
+    // Set up Prometheus metrics exporter
+    let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
+    let handle = builder
+        .install_recorder()
+        .map_err(|err| InitializationError::Server(Box::new(err)))?;
+
+    // Set up metrics descriptions
+    app_metrics::setup_metrics_descriptions();
+
+    tracing::info!("Telemetry and metrics initialized");
     tracing::info!("Running in mode: {}", service_mode);
 
     match service_mode.as_str() {
@@ -175,7 +175,7 @@ async fn run() -> Result<(), InitializationError> {
         }
     }
 
-    // Full mode: connect to database and run migrations
+    // Full mode: connect to database (migrations run separately via migration job)
     tracing::info!("FULL mode - initializing database connection");
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     tracing::info!("Database URL configured (length: {} chars)", database_url.len());
@@ -186,10 +186,6 @@ async fn run() -> Result<(), InitializationError> {
         .connect(&database_url)
         .await?;
     tracing::info!("✓ Connected to database successfully");
-
-    tracing::info!("Running database migrations...");
-    migrations::run_all(&pool).await?;
-    tracing::info!("✓ Database migrations completed");
 
     // Create metrics router with its own state
     tracing::info!("Setting up metrics router...");

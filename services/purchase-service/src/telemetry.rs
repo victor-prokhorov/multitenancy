@@ -9,16 +9,23 @@ use opentelemetry_semantic_conventions::resource::{SERVICE_NAME, SERVICE_VERSION
 use std::env;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-pub fn init_telemetry(service_name: &str) -> Result<(), Box<dyn std::error::Error>> {
+pub fn init_telemetry(service_name: &str, service_mode: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
     // Get OTLP endpoint from environment or use default
     let otlp_endpoint = env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
         .unwrap_or_else(|_| "http://localhost:4317".to_string());
 
     // Create resource with service information
-    let resource = Resource::new(vec![
+    let mut resource_attrs = vec![
         KeyValue::new(SERVICE_NAME, service_name.to_string()),
         KeyValue::new(SERVICE_VERSION, env!("CARGO_PKG_VERSION")),
-    ]);
+    ];
+
+    // Add service mode if provided
+    if let Some(mode) = service_mode {
+        resource_attrs.push(KeyValue::new("service.mode", mode.to_string()));
+    }
+
+    let resource = Resource::new(resource_attrs);
 
     // Set up OpenTelemetry tracer
     let tracer_provider = opentelemetry_otlp::new_pipeline()
