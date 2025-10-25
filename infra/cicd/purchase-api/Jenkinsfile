@@ -141,7 +141,7 @@ pipeline {
 
                     echo "Updating simple deployment image to ${GIT_COMMIT_SHORT}..."
                     sh """
-                        kubectl set image deployment/purchase-api \
+                        kubectl set image deployment/purchase-api-simple \
                             purchase-api=${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT} \
                             -n production
                     """
@@ -155,7 +155,7 @@ pipeline {
 
                     echo "Waiting for simple deployment rollout to complete..."
                     sh """
-                        kubectl rollout status deployment/purchase-api -n production --timeout=1m
+                        kubectl rollout status deployment/purchase-api-simple -n production --timeout=1m
                     """
 
                     echo "Waiting for full deployment rollout to complete..."

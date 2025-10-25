@@ -1,10 +1,11 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: purchase-api
-  namespace: production # why i even chose that it's such a pain to write it every time
+  name: purchase-api-simple
+  namespace: production
   labels:
     app: purchase-api
+    mode: simple
 spec:
   replicas: 2
   selector:
