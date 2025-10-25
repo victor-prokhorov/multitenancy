@@ -27,15 +27,10 @@ pipeline {
             steps {
                 dir('services/purchase-service') {
                     script {
-                        echo "Setting up QEMU for ARM64 cross-compilation..."
+                        echo "Building Docker image for commit ${GIT_COMMIT_SHORT}"
+                        echo "Jenkins is ARM64, K8s nodes are ARM64 - native build!"
                         sh """
-                            # Enable QEMU for cross-platform builds (x86_64 Jenkins → ARM64 image)
-                            docker run --rm --privileged multiarch/qemu-user-static --reset -p yes || true
-                        """
-
-                        echo "Building ARM64 Docker image for commit ${GIT_COMMIT_SHORT}"
-                        sh """
-                            docker build --platform linux/arm64 -t ${IMAGE_NAME}:${GIT_COMMIT_SHORT} .
+                            docker build -t ${IMAGE_NAME}:${GIT_COMMIT_SHORT} .
                             docker tag ${IMAGE_NAME}:${GIT_COMMIT_SHORT} ${IMAGE_NAME}:latest
                         """
                     }

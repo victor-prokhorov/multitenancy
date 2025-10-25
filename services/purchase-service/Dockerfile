@@ -1,5 +1,5 @@
-# Force ARM64 build to match t4g Kubernetes nodes
-FROM --platform=linux/arm64 rust:1.90-bullseye AS builder
+# Build for native platform (ARM64 on t4g instances)
+FROM rust:1.90-bullseye AS builder
 
 WORKDIR /app
 
@@ -22,8 +22,8 @@ COPY migrations ./migrations
 # Only this step reruns when source code changes
 RUN cargo build --release
 
-# Runtime also needs to match ARM64
-FROM --platform=linux/arm64 debian:bullseye
+# Runtime for native platform
+FROM debian:bullseye
 
 WORKDIR /app
 
