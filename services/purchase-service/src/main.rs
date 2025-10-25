@@ -89,6 +89,7 @@ async fn metrics_handler(
     handle.render()
 }
 
+#[tracing::instrument(name = "app_run", fields(service.mode))]
 async fn run() -> Result<(), InitializationError> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
@@ -112,6 +113,9 @@ async fn run() -> Result<(), InitializationError> {
     // Initialize telemetry with service mode
     telemetry::init_telemetry("purchase-service", Some(&service_mode))
         .map_err(|err| InitializationError::Server(err))?;
+
+    // Record service mode in the current span
+    tracing::Span::current().record("service.mode", &service_mode);
 
     // Set up Prometheus metrics exporter
     let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
@@ -161,7 +165,7 @@ async fn run() -> Result<(), InitializationError> {
             migrations::run_all(&pool).await?;
             tracing::info!("Migrations completed successfully");
 
-            // Shutdown telemetry before exiting
+            // Shutdown telemetry and flush all spans
             telemetry::shutdown_telemetry().await;
             return Ok(());
         }
