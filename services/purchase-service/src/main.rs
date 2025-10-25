@@ -108,7 +108,6 @@ async fn metrics_handler(
     handle.render()
 }
 
-#[tracing::instrument(name = "app_run", fields(service.mode = %service_mode))]
 async fn run(service_mode: String) -> Result<(), InitializationError> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
