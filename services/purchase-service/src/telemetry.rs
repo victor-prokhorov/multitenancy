@@ -2,11 +2,11 @@ use opentelemetry::{global, trace::TracerProvider as _, KeyValue};
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::{
     runtime,
-    trace::{RandomIdGenerator, Sampler},
+    trace::{BatchConfigBuilder, RandomIdGenerator, Sampler},
     Resource,
 };
 use opentelemetry_semantic_conventions::resource::{SERVICE_NAME, SERVICE_VERSION};
-use std::env;
+use std::{env, time::Duration};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 pub fn init_telemetry(service_name: &str, service_mode: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
@@ -34,6 +34,17 @@ pub fn init_telemetry(service_name: &str, service_mode: Option<&str>) -> Result<
 
     // Set up OpenTelemetry tracer
     eprintln!("   Setting up tracer provider...");
+
+    // Configure batch processor with short delays for migration jobs
+    // Default scheduled_delay is 5 seconds, but migration jobs complete in < 1 second
+    let batch_config = BatchConfigBuilder::default()
+        .with_scheduled_delay(Duration::from_millis(100))  // Export every 100ms instead of 5s
+        .with_max_export_batch_size(512)  // Export even small batches quickly
+        .with_max_queue_size(2048)
+        .build();
+
+    eprintln!("   Batch config: scheduled_delay=100ms, max_batch_size=512");
+
     let tracer_provider = opentelemetry_otlp::new_pipeline()
         .tracing()
         .with_exporter(
@@ -47,6 +58,7 @@ pub fn init_telemetry(service_name: &str, service_mode: Option<&str>) -> Result<
                 .with_id_generator(RandomIdGenerator::default())
                 .with_resource(resource),
         )
+        .with_batch_config(batch_config)
         .install_batch(runtime::Tokio)?;
 
     eprintln!("   ✅ Tracer provider installed");
@@ -85,10 +97,11 @@ pub async fn shutdown_telemetry() {
     // Shutdown the tracer provider (automatically flushes pending spans)
     global::shutdown_tracer_provider();
 
-    // Give enough time for spans to be exported (increase to 2 seconds for safety)
-    eprintln!("   Waiting for spans to flush...");
-    tracing::info!("Waiting for spans to flush...");
-    tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+    // Give enough time for spans to be exported
+    // With 100ms batch delay, wait at least 1 second to ensure multiple export cycles complete
+    eprintln!("   Waiting for spans to flush (3 seconds)...");
+    tracing::info!("Waiting for spans to flush (3 seconds)...");
+    tokio::time::sleep(tokio::time::Duration::from_secs(3)).await;
 
     eprintln!("   ✅ Telemetry shutdown complete");
     tracing::info!("Telemetry shutdown complete");
