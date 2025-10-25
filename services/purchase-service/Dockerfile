@@ -34,14 +34,16 @@ RUN apt-get update && \
 
 # Create non-root user (matches K8s securityContext: runAsUser: 1000)
 RUN groupadd -g 1000 appuser && \
-    useradd -r -u 1000 -g appuser appuser && \
-    chown -R appuser:appuser /app
+    useradd -r -u 1000 -g appuser appuser
 
-COPY --from=builder /app/target/release/purchase-api /app/app
+# Copy binary and set ownership
+COPY --from=builder /app/target/release/purchase-api /app/purchase-api
+RUN chown appuser:appuser /app/purchase-api && \
+    chmod +x /app/purchase-api
 
 # Run as non-root user
 USER appuser
 
 EXPOSE 3000
 
-CMD ["./app"]
+CMD ["/app/purchase-api"]
