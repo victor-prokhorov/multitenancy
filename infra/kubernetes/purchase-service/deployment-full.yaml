@@ -38,11 +38,6 @@ spec:
     spec:
       # Graceful shutdown: allow 60s for in-flight requests to complete
       terminationGracePeriodSeconds: 60
-      # Security context for enterprise compliance
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        fsGroup: 1000
       # Pod anti-affinity for high availability across nodes
       affinity:
         podAntiAffinity:

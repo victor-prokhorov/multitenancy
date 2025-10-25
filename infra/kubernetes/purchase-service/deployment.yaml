@@ -34,11 +34,6 @@ spec:
     spec:
       # Graceful shutdown: allow 60s for in-flight requests to complete
       terminationGracePeriodSeconds: 60
-      # Security context
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        fsGroup: 1000
       containers:
       - name: purchase-api
         image: public.ecr.aws/a5z7b1k9/purchase-api:latest

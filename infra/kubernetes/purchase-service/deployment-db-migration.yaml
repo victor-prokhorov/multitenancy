@@ -34,11 +34,6 @@ spec:
         prometheus.io/path: "/metrics"
     spec:
       restartPolicy: OnFailure
-      # Security context for enterprise compliance
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        fsGroup: 1000
       containers:
       - name: migration
         # Image tag will be replaced by CI/CD pipeline
