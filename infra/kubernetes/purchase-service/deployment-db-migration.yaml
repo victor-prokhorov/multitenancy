@@ -7,7 +7,7 @@ metadata:
     app: purchase-api
     component: migration
 spec:
-  backoffLimit: 3
+  backoffLimit: 0  # No retries - fail fast if migration fails
   ttlSecondsAfterFinished: 300  # Keep job around for 5 minutes after completion/failure
   template:
     metadata:

@@ -10,6 +10,7 @@ spec:
   selector:
     matchLabels:
       app: purchase-api
+      mode: simple
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -19,6 +20,7 @@ spec:
     metadata:
       labels:
         app: purchase-api
+        mode: simple
     spec:
       containers:
       - name: purchase-api

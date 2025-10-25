@@ -1,14 +1,35 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: purchase-api
+  name: purchase-api-simple
   namespace: production
   labels:
     app: purchase-api
+    mode: simple
 spec:
   type: ClusterIP
   selector:
     app: purchase-api
+    mode: simple
+  ports:
+  - port: 80
+    targetPort: 3000
+    protocol: TCP
+    name: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: purchase-api-full
+  namespace: production
+  labels:
+    app: purchase-api
+    mode: full
+spec:
+  type: ClusterIP
+  selector:
+    app: purchase-api
+    mode: full
   ports:
   - port: 80
     targetPort: 3000
