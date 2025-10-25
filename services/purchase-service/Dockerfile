@@ -32,7 +32,15 @@ RUN apt-get update && \
     apt-get install -y ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
+# Create non-root user (matches K8s securityContext: runAsUser: 1000)
+RUN groupadd -g 1000 appuser && \
+    useradd -r -u 1000 -g appuser appuser && \
+    chown -R appuser:appuser /app
+
 COPY --from=builder /app/target/release/purchase-api /app/app
+
+# Run as non-root user
+USER appuser
 
 EXPOSE 3000
 
