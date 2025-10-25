@@ -37,7 +37,26 @@ enum InitializationError {
 
 #[tokio::main]
 async fn main() {
-    if let Err(err) = run().await {
+    // Determine service mode early (before initializing telemetry)
+    dotenvy::dotenv().ok();
+    let service_mode = if let Ok(simple_mode) = env::var("SIMPLE_MODE") {
+        if simple_mode == "true" || simple_mode == "1" {
+            "simple"
+        } else {
+            "full"
+        }
+    } else {
+        &env::var("SERVICE_MODE").unwrap_or_else(|_| "simple".to_string())
+    };
+    let service_mode = service_mode.to_lowercase();
+
+    // Initialize telemetry BEFORE calling run() so instrumentation works
+    if let Err(err) = telemetry::init_telemetry("purchase-service", Some(&service_mode)) {
+        eprintln!("Failed to initialize telemetry: {err}");
+        std::process::exit(1);
+    }
+
+    if let Err(err) = run(service_mode).await {
         eprintln!("Error: {err}");
         let mut source = Error::source(&err);
         while let Some(err) = source {
@@ -89,33 +108,11 @@ async fn metrics_handler(
     handle.render()
 }
 
-#[tracing::instrument(name = "app_run", fields(service.mode))]
-async fn run() -> Result<(), InitializationError> {
+#[tracing::instrument(name = "app_run", fields(service.mode = %service_mode))]
+async fn run(service_mode: String) -> Result<(), InitializationError> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| InitializationError::Tls("Failed to install crypto provider".to_string()))?;
-    dotenvy::dotenv().ok();
-
-    // Determine service mode first (before telemetry initialization)
-    // For backward compatibility, check SIMPLE_MODE first, then SERVICE_MODE
-    let service_mode = if let Ok(simple_mode) = env::var("SIMPLE_MODE") {
-        if simple_mode == "true" || simple_mode == "1" {
-            "simple"
-        } else {
-            "full"
-        }
-    } else {
-        &env::var("SERVICE_MODE").unwrap_or_else(|_| "simple".to_string())
-    };
-
-    let service_mode = service_mode.to_lowercase();
-
-    // Initialize telemetry with service mode
-    telemetry::init_telemetry("purchase-service", Some(&service_mode))
-        .map_err(|err| InitializationError::Server(err))?;
-
-    // Record service mode in the current span
-    tracing::Span::current().record("service.mode", &service_mode);
 
     // Set up Prometheus metrics exporter
     let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
