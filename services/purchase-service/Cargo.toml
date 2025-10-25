@@ -30,6 +30,7 @@ opentelemetry-semantic-conventions = "0.26"
 metrics = "0.24"
 metrics-exporter-prometheus = "0.16"
 uuid = { version = "1.18", features = ["v4", "serde"] }
+sha2 = "0.10"
 
 [dev-dependencies]
 http-body-util = "0.1"

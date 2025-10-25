@@ -6,8 +6,13 @@ metadata:
   labels:
     app: purchase-api
     mode: full
+  annotations:
+    # For GitOps - deploy after migration completes
+    argocd.argoproj.io/sync-wave: "2"
 spec:
-  replicas: 2
+  # Current: 4 pods for cost-effective learning/practice
+  # Production-ready: Scale to 100+ when needed (all config already optimized)
+  replicas: 4
   selector:
     matchLabels:
       app: purchase-api
@@ -15,14 +20,46 @@ spec:
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      maxSurge: 1
+      # For 4 pods: 1 extra pod during rollout (max 5 pods)
+      # Scales automatically: 25% of 4 = 1, 25% of 100 = 25
+      maxSurge: 25%
+      # Never allow unavailable pods (always maintain minimum ready)
       maxUnavailable: 0
   template:
     metadata:
       labels:
         app: purchase-api
         mode: full
+      annotations:
+        # Prometheus scraping
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
+        prometheus.io/path: "/metrics"
     spec:
+      # Graceful shutdown: allow 60s for in-flight requests to complete
+      terminationGracePeriodSeconds: 60
+      # Security context for enterprise compliance
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      # Pod anti-affinity for high availability across nodes
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - purchase-api
+                - key: mode
+                  operator: In
+                  values:
+                  - full
+              topologyKey: kubernetes.io/hostname
       containers:
       - name: purchase-api
         image: public.ecr.aws/a5z7b1k9/purchase-api:latest
@@ -33,28 +70,75 @@ spec:
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: "http://13.36.240.160:4317"
         - name: RUST_LOG
-          value: "info,purchase_api=debug"
+          value: "info,purchase_api=debug,sqlx=warn"
         - name: DATABASE_URL
-          value: "postgresql://postgres:ad%29WZJ%28E%23bnYLr%5B3U%7B67K4Q%24IfW1MN97@purchase.c30wgq0y0g2i.eu-west-3.rds.amazonaws.com:5432/purchase?sslmode=require"
+          valueFrom:
+            secretKeyRef:
+              name: postgres-credentials
+              key: connection-string
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
         ports:
         - containerPort: 3000
           name: http
-        # livenessProbe:
-        #   httpGet:
-        #     path: /health
-        #     port: 3000
-        #   initialDelaySeconds: 30
-        #   periodSeconds: 10
-        # readinessProbe:
-        #   httpGet:
-        #     path: /ready
-        #     port: 3000
-        #   initialDelaySeconds: 5
-        #   periodSeconds: 5
+          protocol: TCP
+        # Health checks - ENABLED for production
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+            scheme: HTTP
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+            scheme: HTTP
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          successThreshold: 1
+          failureThreshold: 3
+        # Startup probe for slow database connection pool initialization
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 3000
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          successThreshold: 1
+          failureThreshold: 12  # 60s total (12 * 5s)
+        # Graceful shutdown lifecycle hook
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - /bin/sh
+              - -c
+              - |
+                # Sleep for 15s to allow load balancer to deregister
+                # and for readiness probe to mark pod as not ready
+                sleep 15
         resources:
           requests:
-            memory: "128Mi"
-            cpu: "100m"
+            memory: "128Mi"  # 4 pods × 128Mi = 512Mi total
+            cpu: "100m"      # 4 pods × 100m = 0.4 CPU total
           limits:
             memory: "512Mi"
             cpu: "500m"

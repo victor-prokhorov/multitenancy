@@ -1,3 +1,6 @@
+// Enterprise-grade Kubernetes-native deployment pipeline
+// This pipeline follows best practices for large-scale deployments (100+ pods)
+
 pipeline {
     agent any
 
@@ -9,6 +12,8 @@ pipeline {
             script: "git rev-parse --short HEAD",
             returnStdout: true
         ).trim()
+        // Migration job name includes commit SHA for traceability
+        MIGRATION_JOB_NAME = "purchase-api-migration-${GIT_COMMIT_SHORT}"
     }
 
     stages {
@@ -59,6 +64,43 @@ pipeline {
                             docker push ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}
                             docker push ${ECR_REGISTRY}/${IMAGE_NAME}:latest
                         """
+
+                        echo "✅ Image pushed: ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}"
+                    }
+                }
+            }
+        }
+
+        stage('Apply Namespace and Secrets') {
+            when {
+                anyOf {
+                    branch 'main'
+                    expression { env.GIT_BRANCH == 'origin/main' }
+                }
+            }
+            steps {
+                script {
+                    echo "Applying namespace..."
+                    sh """
+                        kubectl apply -f infra/kubernetes/purchase-service/namespace.yaml
+                    """
+
+                    echo "Checking if secrets exist..."
+                    def secretExists = sh(
+                        script: "kubectl get secret postgres-credentials -n production",
+                        returnStatus: true
+                    )
+
+                    if (secretExists != 0) {
+                        echo "⚠️  WARNING: postgres-credentials secret does not exist!"
+                        echo "Please create it manually or use External Secrets Operator"
+                        echo "Example:"
+                        echo "  kubectl create secret generic postgres-credentials \\"
+                        echo "    --from-literal=connection-string='postgresql://...' \\"
+                        echo "    -n production"
+                        error("Required secret 'postgres-credentials' not found")
+                    } else {
+                        echo "✅ Secret postgres-credentials exists"
                     }
                 }
             }
@@ -73,52 +115,75 @@ pipeline {
             }
             steps {
                 script {
-                    echo "Applying namespace and secrets (if not exists)..."
+                    echo "=========================================="
+                    echo "Running Database Migration"
+                    echo "Job: ${MIGRATION_JOB_NAME}"
+                    echo "Image: ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}"
+                    echo "=========================================="
+
+                    // Delete previous migration jobs with this name
                     sh """
-                        kubectl apply -f infra/kubernetes/purchase-service/namespace.yaml || true
+                        kubectl delete job ${MIGRATION_JOB_NAME} -n production --ignore-not-found=true
                     """
 
-                    echo "Running database migration job..."
-                    // Delete any previous migration job
+                    // Wait for job to be fully deleted
+                    sleep 3
+
+                    // Create migration job with commit-specific name and image
                     sh """
-                        kubectl delete job purchase-api-migration -n production --ignore-not-found=true
+                        cat infra/kubernetes/purchase-service/deployment-db-migration.yaml | \
+                        sed 's|name: purchase-api-migration|name: ${MIGRATION_JOB_NAME}|' | \
+                        sed 's|image: public.ecr.aws/a5z7b1k9/purchase-api:latest|image: ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}|' | \
+                        kubectl apply -f -
                     """
 
-                    // Update migration job with new image
+                    echo "Waiting for migration pod to be created..."
+                    sleep 5
+
+                    echo "Migration pod status:"
                     sh """
-                        sed 's|imagePullPolicy: Always|image: ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}\\n        imagePullPolicy: Always|' \
-                            infra/kubernetes/purchase-service/deployment-db-migration.yaml | \
-                            kubectl apply -f -
+                        kubectl get pods -n production -l component=migration --sort-by=.metadata.creationTimestamp
                     """
 
-                    echo "Checking migration pod status..."
-                    sh """
-                        sleep 5
-                        kubectl get pods -n production -l component=migration
-                        kubectl describe pod -n production -l component=migration | tail -30
-                    """
-
-                    echo "Waiting for migration to complete..."
+                    echo "Waiting for migration to complete (timeout: 30 minutes)..."
                     def migrationSuccess = sh(
-                        script: "kubectl wait --for=condition=complete --timeout=1m job/purchase-api-migration -n production",
+                        script: "kubectl wait --for=condition=complete --timeout=30m job/${MIGRATION_JOB_NAME} -n production",
                         returnStatus: true
                     )
 
-                    echo "Migration pod logs:"
+                    // Always show logs, regardless of success/failure
+                    echo "=========================================="
+                    echo "Migration Logs:"
+                    echo "=========================================="
                     sh """
-                        kubectl logs -n production -l component=migration --tail=100 || echo "No logs available yet"
+                        kubectl logs -n production job/${MIGRATION_JOB_NAME} --tail=200 || echo "No logs available"
                     """
 
                     if (migrationSuccess != 0) {
-                        error("Migration job failed or timed out!")
+                        // Check if job failed or timed out
+                        def jobStatus = sh(
+                            script: "kubectl get job ${MIGRATION_JOB_NAME} -n production -o jsonpath='{.status.conditions[?(@.type==\"Failed\")].status}'",
+                            returnStdout: true
+                        ).trim()
+
+                        if (jobStatus == "True") {
+                            echo "❌ Migration job FAILED!"
+                            sh """
+                                kubectl describe job ${MIGRATION_JOB_NAME} -n production
+                            """
+                        } else {
+                            echo "❌ Migration job TIMED OUT!"
+                        }
+
+                        error("Migration failed - deployment aborted")
                     }
 
-                    echo "Migration completed successfully!"
+                    echo "✅ Migration completed successfully!"
                 }
             }
         }
 
-        stage('Deploy to Kubernetes') {
+        stage('Deploy Services and Ingress') {
             when {
                 anyOf {
                     branch 'main'
@@ -132,36 +197,105 @@ pipeline {
                         kubectl apply -f infra/kubernetes/purchase-service/service.yaml
                         kubectl apply -f infra/kubernetes/purchase-service/ingress.yaml
                     """
+                    echo "✅ Services and ingress updated"
+                }
+            }
+        }
 
-                    echo "Applying deployment manifests..."
+        stage('Deploy Application') {
+            when {
+                anyOf {
+                    branch 'main'
+                    expression { env.GIT_BRANCH == 'origin/main' }
+                }
+            }
+            steps {
+                script {
+                    echo "=========================================="
+                    echo "Deploying Application"
+                    echo "Image: ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}"
+                    echo "=========================================="
+
+                    // Apply deployment manifests (creates if not exists)
                     sh """
                         kubectl apply -f infra/kubernetes/purchase-service/deployment.yaml
                         kubectl apply -f infra/kubernetes/purchase-service/deployment-full.yaml
                     """
 
-                    echo "Updating simple deployment image to ${GIT_COMMIT_SHORT}..."
+                    // Update images to trigger rollout
+                    echo "Updating purchase-api-simple to ${GIT_COMMIT_SHORT}..."
                     sh """
                         kubectl set image deployment/purchase-api-simple \
                             purchase-api=${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT} \
-                            -n production
+                            -n production --record
                     """
 
-                    echo "Updating full deployment image to ${GIT_COMMIT_SHORT}..."
+                    echo "Updating purchase-api-full (4 pods) to ${GIT_COMMIT_SHORT}..."
                     sh """
                         kubectl set image deployment/purchase-api-full \
                             purchase-api=${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT} \
-                            -n production
+                            -n production --record
                     """
 
-                    echo "Waiting for simple deployment rollout to complete..."
+                    // Wait for rollouts - timeouts scale with pod count
+                    echo "Waiting for simple deployment rollout (timeout: 3 minutes)..."
                     sh """
-                        kubectl rollout status deployment/purchase-api-simple -n production --timeout=1m
+                        kubectl rollout status deployment/purchase-api-simple \
+                            -n production --timeout=3m
                     """
 
-                    echo "Waiting for full deployment rollout to complete..."
+                    echo "Waiting for full deployment rollout (4 pods, timeout: 5 minutes)..."
                     sh """
-                        kubectl rollout status deployment/purchase-api-full -n production --timeout=1m
+                        kubectl rollout status deployment/purchase-api-full \
+                            -n production --timeout=5m
                     """
+
+                    echo "✅ All deployments completed successfully!"
+                }
+            }
+        }
+
+        stage('Verify Deployment') {
+            when {
+                anyOf {
+                    branch 'main'
+                    expression { env.GIT_BRANCH == 'origin/main' }
+                }
+            }
+            steps {
+                script {
+                    echo "=========================================="
+                    echo "Deployment Verification"
+                    echo "=========================================="
+
+                    sh """
+                        echo "Simple deployment status:"
+                        kubectl get deployment purchase-api-simple -n production
+                        echo ""
+                        echo "Full deployment status:"
+                        kubectl get deployment purchase-api-full -n production
+                        echo ""
+                        echo "Pod status:"
+                        kubectl get pods -n production -l app=purchase-api | head -20
+                    """
+
+                    // Verify all pods are ready
+                    def simpleReady = sh(
+                        script: "kubectl get deployment purchase-api-simple -n production -o jsonpath='{.status.readyReplicas}'",
+                        returnStdout: true
+                    ).trim()
+
+                    def fullReady = sh(
+                        script: "kubectl get deployment purchase-api-full -n production -o jsonpath='{.status.readyReplicas}'",
+                        returnStdout: true
+                    ).trim()
+
+                    echo "✅ Simple deployment: ${simpleReady} pods ready"
+                    echo "✅ Full deployment: ${fullReady} pods ready"
+
+                    if (fullReady.toInteger() < 4) {
+                        echo "⚠️  WARNING: Full deployment has ${fullReady}/4 pods ready"
+                    }
                 }
             }
         }
@@ -178,10 +312,20 @@ pipeline {
             """
         }
         success {
-            echo "Build ${GIT_COMMIT_SHORT} succeeded!"
+            echo "=========================================="
+            echo "✅ Deployment Successful!"
+            echo "Commit: ${GIT_COMMIT_SHORT}"
+            echo "Image: ${ECR_REGISTRY}/${IMAGE_NAME}:${GIT_COMMIT_SHORT}"
+            echo "=========================================="
         }
         failure {
-            echo "Build ${GIT_COMMIT_SHORT} failed!"
+            echo "=========================================="
+            echo "❌ Deployment Failed!"
+            echo "Commit: ${GIT_COMMIT_SHORT}"
+            echo "=========================================="
+            echo "To rollback:"
+            echo "  kubectl rollout undo deployment/purchase-api-simple -n production"
+            echo "  kubectl rollout undo deployment/purchase-api-full -n production"
         }
     }
 }
