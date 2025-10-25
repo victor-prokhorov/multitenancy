@@ -21,7 +21,7 @@ COPY migrations ./migrations
 # Only this step reruns when source code changes
 RUN cargo build --release
 
-FROM debian:bullseye-slim
+FROM debian:bullseye
 
 WORKDIR /app
 
