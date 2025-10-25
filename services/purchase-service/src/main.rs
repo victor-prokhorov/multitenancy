@@ -109,9 +109,9 @@ async fn metrics_handler(
 }
 
 async fn run(service_mode: String) -> Result<(), InitializationError> {
-    rustls::crypto::aws_lc_rs::default_provider()
-        .install_default()
-        .map_err(|_| InitializationError::Tls("Failed to install crypto provider".to_string()))?;
+    // rustls::crypto::aws_lc_rs::default_provider()
+    //     .install_default()
+    //     .map_err(|_| InitializationError::Tls("Failed to install crypto provider".to_string()))?;
 
     // Set up Prometheus metrics exporter
     let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
