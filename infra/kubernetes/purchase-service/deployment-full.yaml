@@ -35,7 +35,7 @@ spec:
         - name: RUST_LOG
           value: "info,purchase_api=debug"
         - name: DATABASE_URL
-          value: "postgresql://postgres:ad)WZJ(E#bnYLr[3U{67K4Q$IfW1MN97@purchase.c30wgq0y0g2i.eu-west-3.rds.amazonaws.com:5432/purchase?sslmode=require"
+          value: "postgresql://postgres:ad%29WZJ%28E%23bnYLr%5B3U%7B67K4Q%24IfW1MN97@purchase.c30wgq0y0g2i.eu-west-3.rds.amazonaws.com:5432/purchase?sslmode=require"
         ports:
         - containerPort: 3000
           name: http
